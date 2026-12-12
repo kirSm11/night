@@ -2,125 +2,93 @@
 <html lang="ru">
   <head>
     <meta charset="utf-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover"
-    />
-    <title>Гавань</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#201b16" />
+    <title>Гавань — Night</title>
   </head>
   <body>
-    <main id="game">
-      <section id="opening">
-        <div class="scene-window">
-          <canvas
-            id="harbor"
-            width="3840"
-            height="2160"
-            aria-label="Дневная гавань. Вампир спокойно стоит, рядом один подозрительный человек."
-          ></canvas>
-          <div class="location">СЕВЕРНЫЙ ПРИЧАЛ</div>
-          <button id="motion" aria-label="Приостановить движение">Пауза</button>
+    <main id="app">
+      <section id="story-scene" aria-label="Вступление">
+        <canvas id="story-art"></canvas>
+        <canvas id="story-before" aria-hidden="true"></canvas>
+        <div class="narrative">
+          <p id="prose" aria-live="polite"></p>
+          <button id="continue" aria-label="Продолжить">
+            Далее <span>→</span>
+          </button>
         </div>
-        <img
-          id="narrator-portrait"
-          src="/assets/detective.png"
-          alt="Портрет рассказчика"
-        />
-        <article id="narrator">
-          <div class="eyebrow">РАССКАЗЧИК <span id="page"></span></div>
-          <p id="story"></p>
-          <footer>
-            <div id="dots" aria-hidden="true"></div>
-            <button id="next">Далее →</button>
-          </footer>
-        </article>
       </section>
-      <section id="combat" hidden>
-        <div class="battle-window">
-          <canvas
-            id="board"
-            width="3840"
-            height="2160"
-            aria-label="Поле боя в дневной гавани"
-          ></canvas>
-          <header>
-            <span id="phase">Помогите господину</span
-            ><button id="back">В гавань</button>
-          </header>
-          <div id="turns" aria-label="Очередь ходов"></div>
-          <div id="enemy-notice" hidden></div>
-          <div class="zoom">
-            <button id="zoomout" aria-label="Отдалить поле">−</button
-            ><button id="zoomin" aria-label="Приблизить поле">+</button>
-          </div>
+      <section id="battle-scene" hidden aria-label="Бой на причале">
+        <canvas
+          id="field"
+          aria-label="Тактическое поле: нажмите на клетку для движения или на врага для атаки"
+        ></canvas>
+        <div id="queue" aria-label="Очередь ходов"></div>
+        <div class="top-tools">
+          <button id="restart-story" aria-label="Начать историю заново">
+            ↶</button
+          ><button id="help" aria-label="Правила боя">?</button>
         </div>
-        <div id="battle-ui">
-          <div id="hint"></div>
-          <div id="unitpanel">
-            <canvas id="unitface" width="200" height="220"></canvas>
-            <div>
-              <div id="unitname"></div>
-              <div id="unitclass"></div>
-              <div id="stats"></div>
+        <div id="turn-message" role="status"></div>
+        <div id="target" hidden>
+          <span id="target-text"></span><button id="confirm">Атаковать</button
+          ><button id="cancel" aria-label="Отменить атаку">×</button>
+        </div>
+        <div id="hud">
+          <div class="hero">
+            <canvas id="face" width="140" height="160"></canvas>
+            <div class="hero-stats">
+              <h1 id="name"></h1>
+              <p id="role"></p>
+              <div class="stat armor"><span>БРОНЯ</span><b id="armor"></b></div>
+              <div class="stat health">
+                <span>ЗДОРОВЬЕ</span><b id="health"></b>
+              </div>
             </div>
-            <button id="help" aria-label="Правила">?</button>
           </div>
-          <div id="actions">
-            <button data-action="normal">
-              <canvas width="256" height="256"></canvas
-              ><span>Выстрел</span></button
-            ><button data-action="heavy">
-              <canvas width="256" height="256"></canvas
-              ><span>Мощный</span></button
-            ><button data-action="wait">
-              <canvas width="256" height="256"></canvas><span>Конец хода</span>
-            </button>
+          <div id="actions"></div>
+          <div class="context">
+            <div id="ap"></div>
+            <p id="action-help"></p>
+            <small id="notice" aria-live="polite"></small>
           </div>
-          <button id="start">Вмешаться</button>
-          <div id="targetbar" hidden>
-            <span id="target-info"></span
-            ><button id="confirm">Выстрелить</button
-            ><button id="cancel" aria-label="Отмена выбора">×</button>
+        </div>
+        <div id="result" hidden>
+          <div class="result-card">
+            <p class="flourish">❦</p>
+            <h2 id="result-title"></h2>
+            <p id="result-prose"></p>
+            <button id="replay">Повторить бой</button
+            ><button id="replay-story">К началу истории</button>
           </div>
-          <div id="log" aria-live="polite"></div>
         </div>
       </section>
-      <div id="fade"></div>
-      <dialog id="modal">
-        <h2>На причале</h2>
+      <div id="loading">Поднимается туман…</div>
+      <dialog id="rules">
+        <h2>Бой на причале</h2>
         <p>
-          Выберите своего героя касанием. Детектив стреляет из револьвера на
-          расстояние до шести клеток. Ящики и люди перекрывают линию огня.
-          Коснитесь врага, проверьте траекторию и подтвердите выстрел.
+          Клетка пути стоит 1 ОД. Нажмите на подсвеченную клетку, чтобы подойти,
+          или на врага, чтобы выбрать цель атаки.
         </p>
         <p>
-          Детектив — стрелок: 10 здоровья, 3 брони, урон 4, 3 ОД за ход,
-          перемещение 2, дальность 6. Вампир — тяжеловес: 24 здоровья, 3 брони,
-          урон 6, 2 ОД за ход, перемещение 2. До вмешательства детектив может
-          выбрать позицию у подхода, а господин остаётся рядом с нападающими.
+          Обычная атака: 2 ОД. Способность: 5 ОД. У Джона меткий выстрел наносит
+          7 урона и отнимает 2 его здоровья. У Толстяка мощный удар наносит 9
+          урона и отнимает 3 его здоровья.
         </p>
         <p>
-          Удары и выстрелы сначала снимают защиту, а без неё — здоровье. Тяжёлый
-          приём стоит 2 защиты героя; при нулевой защите — 2 здоровья. Даже если
-          цена смертельна, атака выполняется первой.
+          Джон стреляет на 5 клеток. Ящики и живые бойцы перекрывают линию огня.
+          Остальные бьют только соседнюю клетку.
         </p>
         <p>
-          Чтобы рассмотреть поле, используйте + / −. При увеличении перемещайте
-          карту пальцем.
+          Пока есть броня, атака снимает только её. Излишек урона в здоровье не
+          переходит. Цена способности снимает здоровье напрямую.
         </p>
         <p>
-          Оба налётчика: 6 здоровья, 1 брони, урон 2, 4 ОД за ход, подвижность
-          4. Громила: 20 здоровья, 3 брони, урон 5, 3 ОД за ход, подвижность 2.
+          Оборона завершает ход и восстанавливает 2 брони до исходного значения.
+          Она доступна только с полным запасом ОД. Пропуск просто завершает ход.
         </p>
-        <p>
-          Каждый боец ходит раз за раунд. Скорость определяет запас очков
-          действий (ОД). Один маршрут до лимита подвижности и одна атака стоят
-          по 1 ОД. Пока есть очки, можно атаковать снова. Неиспользованные очки
-          сгорают, а в начале следующего хода запас восстанавливается.
-        </p>
-        <button id="close">Вернуться</button>
+        <button id="close-rules">Вернуться</button>
       </dialog>
-      <div id="loading">Гавань<small>Поднимается туман…</small></div>
     </main>
     <script type="module" src="/src/main.js"></script>
   </body>

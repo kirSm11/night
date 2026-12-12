@@ -1,0 +1,234 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  createBattle,
+  active,
+  paths,
+  move,
+  attack,
+  canAttack,
+  defend,
+  endTurn,
+  blocked,
+  COLS,
+  ROWS,
+} from "../src/game/engine.js";
+const put = (u, x, y) => Object.assign(u, { x, y });
+const clearShot = () => {
+  const b = createBattle();
+  put(b.units[0], 6, 5);
+  put(b.units[4], 8, 5);
+  return b;
+};
+test("all requested role statistics and five valid starting positions", () => {
+  const b = createBattle();
+  assert.deepEqual(
+    b.units.map((u) => [u.hp, u.armor, u.ap, u.damage, u.heavyDamage, u.range]),
+    [
+      [10, 3, 8, 4, 7, 5],
+      [18, 3, 6, 6, 9, 1],
+      [5, 5, 8, 3, 3, 1],
+      [15, 8, 5, 6, 6, 1],
+      [5, 5, 8, 3, 3, 1],
+    ],
+  );
+  assert.equal(b.status, "playing");
+  assert.equal(b.round, 1);
+  assert.equal(active(b).id, 0);
+  const occupied = new Set();
+  for (const u of b.units) {
+    assert(!blocked(u.x, u.y));
+    occupied.add(`${u.x},${u.y}`);
+  }
+  assert.equal(occupied.size, 5);
+  assert.equal(COLS, 9);
+  assert.equal(ROWS, 7);
+});
+test("central nine cargo cells are solid and boundaries reject fractional coordinates", () => {
+  for (let x = 3; x <= 5; x++)
+    for (let y = 2; y <= 4; y++) assert(blocked(x, y));
+  assert(blocked(-1, 0));
+  assert(blocked(9, 3));
+  assert(blocked(1, 7));
+  assert(blocked(1.5, 2));
+  assert(!blocked(3, 1));
+  assert(!blocked(3, 5));
+});
+test("BFS routes cost one AP per cell, allow repeated movement and cannot cross living units", () => {
+  const b = createBattle(),
+    u = active(b),
+    routes = paths(b);
+  assert.deepEqual(routes.get("1,5"), []);
+  assert(!routes.has("3,3"));
+  assert(!routes.has("2,2"));
+  for (const [key, route] of routes) {
+    let prev = [u.x, u.y];
+    assert(route.length <= u.ap);
+    for (const cell of route) {
+      assert.equal(
+        Math.abs(prev[0] - cell[0]) + Math.abs(prev[1] - cell[1]),
+        1,
+      );
+      assert(!blocked(...cell));
+      prev = cell;
+    }
+    assert.equal(prev.join(","), key);
+  }
+  assert(move(b, 2, 5).ok);
+  assert.equal(u.ap, 7);
+  assert(move(b, 2, 4).ok);
+  assert.equal(u.ap, 6);
+  const before = JSON.stringify(b);
+  assert(!move(b, 3, 4).ok);
+  assert.equal(JSON.stringify(b), before);
+});
+test("cargo has reachable northern and southern flanks", () => {
+  const b = createBattle(),
+    u = b.units[0];
+  u.ap = 40;
+  const routes = paths(b, u);
+  assert(routes.has("6,0"));
+  assert(routes.has("6,6"));
+});
+test("range uses Manhattan cells and cover prevents all shots through cargo", () => {
+  const b = createBattle(),
+    u = b.units[0],
+    t = b.units[2];
+  put(u, 2, 3);
+  put(t, 6, 3);
+  assert.match(canAttack(b, t.id).reason, /Ящики/);
+  put(u, 0, 0);
+  put(t, 4, 2);
+  assert(!canAttack(b, t.id).ok);
+  put(t, 4, 1);
+  assert(canAttack(b, t.id).ok);
+  put(b.units[1], 2, 0);
+  put(t, 4, 0);
+  assert.match(canAttack(b, t.id).reason, /Боец/);
+});
+test("diagonal corner touches do not falsely count as cover", () => {
+  const b = createBattle();
+  put(b.units[0], 2, 1);
+  put(b.units[2], 3, 0);
+  assert(canAttack(b, 2).ok);
+});
+test("ordinary attacks cost two AP; armor absorbs full blow without health overflow", () => {
+  const b = clearShot(),
+    u = active(b),
+    t = b.units[4];
+  t.armor = 1;
+  const hit = attack(b, t.id);
+  assert.deepEqual(hit, {
+    ok: true,
+    damage: 1,
+    armor: true,
+    cost: 2,
+    healthCost: 0,
+  });
+  assert.equal(t.hp, 5);
+  assert.equal(t.armor, 0);
+  assert.equal(u.ap, 6);
+  attack(b, t.id);
+  assert.equal(t.hp, 1);
+  assert.equal(u.ap, 4);
+  const before = JSON.stringify(b);
+  assert(!attack(b, u.id).ok);
+  assert.equal(JSON.stringify(b), before);
+});
+test("each hero ability costs five AP and health despite intact armor", () => {
+  for (const [id, price, power] of [
+    [0, 2, 7],
+    [1, 3, 9],
+  ]) {
+    const b = createBattle();
+    b.turn = id === 0 ? 0 : 2;
+    const u = active(b),
+      t = b.units[2];
+    put(u, 6, 1);
+    put(t, 7, 1);
+    t.armor = 0;
+    t.hp = 15;
+    const hp = u.hp,
+      ap = u.ap;
+    const hit = attack(b, t.id, true);
+    assert(hit.ok);
+    assert.equal(hit.damage, power);
+    assert.equal(hit.healthCost, price);
+    assert.equal(u.hp, hp - price);
+    assert.equal(u.armor, 3);
+    assert.equal(u.ap, ap - 5);
+  }
+});
+test("insufficient AP, dead targets, allies and nonadjacent melee are rejected without mutations", () => {
+  const b = createBattle();
+  b.turn = 2;
+  const u = active(b);
+  u.ap = 1;
+  const before = JSON.stringify(b);
+  assert(!attack(b, 2).ok);
+  assert.equal(JSON.stringify(b), before);
+  u.ap = 6;
+  assert(!canAttack(b, 2).ok);
+  assert(!canAttack(b, 0).ok);
+  b.units[2].hp = 0;
+  assert(!canAttack(b, 2).ok);
+});
+test("defense requires untouched AP, restores at most two armor and ends turn", () => {
+  const b = createBattle(),
+    u = active(b);
+  u.armor = 0;
+  assert.deepEqual(defend(b), { ok: true, restored: 2 });
+  assert.equal(u.armor, 2);
+  assert.equal(u.ap, 0);
+  assert.equal(active(b).id, 2);
+  const fresh = createBattle();
+  fresh.units[0].armor = 2;
+  assert.equal(defend(fresh).restored, 1);
+  const moved = createBattle();
+  move(moved, 2, 5);
+  assert(!defend(moved).ok);
+  assert.equal(active(moved).id, 0);
+});
+test("turns alternate initially and skip dead actors; AP resets and round increments on wrap", () => {
+  const b = createBattle(),
+    ids = [];
+  for (let i = 0; i < 5; i++) {
+    ids.push(active(b).id);
+    active(b).ap = 1;
+    endTurn(b);
+  }
+  assert.deepEqual(ids, [0, 2, 1, 3, 4]);
+  assert.equal(b.round, 2);
+  assert.equal(active(b).ap, 8);
+  b.units[2].hp = 0;
+  endTurn(b);
+  assert.equal(active(b).id, 1);
+  assert.equal(active(b).ap, 6);
+});
+test("victory, defeat, and suicidal ability damage resolve immediately and prevent further actions", () => {
+  const won = clearShot();
+  won.units[2].hp = 0;
+  won.units[3].hp = 0;
+  won.units[4].armor = 0;
+  won.units[4].hp = 4;
+  assert(attack(won, 4).ok);
+  assert.equal(won.status, "won");
+  assert.equal(active(won), null);
+  assert(!move(won, 0, 0).ok);
+  const lost = createBattle();
+  lost.turn = 1;
+  lost.units[1].hp = 0;
+  lost.units[0].hp = 2;
+  lost.units[0].armor = 0;
+  put(lost.units[0], 6, 2);
+  assert(attack(lost, 0).ok);
+  assert.equal(lost.status, "lost");
+  const sacrifice = clearShot();
+  sacrifice.units[0].hp = 1;
+  sacrifice.units[4].armor = 0;
+  sacrifice.units[4].hp = 5;
+  assert(attack(sacrifice, 4, true).ok);
+  assert.equal(sacrifice.units[0].hp, 0);
+  assert.equal(sacrifice.units[4].hp, 0);
+  assert.equal(active(sacrifice).id, 2);
+});
