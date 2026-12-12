@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Гавань</title>
+  </head>
+  <body>
+    <main id="game">
+      <section id="opening">
+        <div class="scene-window">
+          <canvas
+            id="harbor"
+            width="3840"
+            height="2160"
+            aria-label="Дневная гавань. Вампир спокойно стоит, рядом один подозрительный человек."
+          ></canvas>
+          <div class="location">СЕВЕРНЫЙ ПРИЧАЛ</div>
+          <button id="motion" aria-label="Приостановить движение">Пауза</button>
+        </div>
+        <img
+          id="narrator-portrait"
+          src="/assets/detective.png"
+          alt="Портрет рассказчика"
+        />
+        <article id="narrator">
+          <div class="eyebrow">РАССКАЗЧИК <span id="page"></span></div>
+          <p id="story"></p>
+          <footer>
+            <div id="dots" aria-hidden="true"></div>
+            <button id="next">Далее →</button>
+          </footer>
+        </article>
+      </section>
+      <section id="combat" hidden>
+        <div class="battle-window">
+          <canvas
+            id="board"
+            width="3840"
+            height="2160"
+            aria-label="Поле боя в дневной гавани"
+          ></canvas>
+          <header>
+            <span id="phase">Помогите господину</span
+            ><button id="back">В гавань</button>
+          </header>
+          <div id="turns" aria-label="Очередь ходов"></div>
+          <div id="enemy-notice" hidden></div>
+          <div class="zoom">
+            <button id="zoomout" aria-label="Отдалить поле">−</button
+            ><button id="zoomin" aria-label="Приблизить поле">+</button>
+          </div>
+        </div>
+        <div id="battle-ui">
+          <div id="hint"></div>
+          <div id="unitpanel">
+            <canvas id="unitface" width="200" height="220"></canvas>
+            <div>
+              <div id="unitname"></div>
+              <div id="unitclass"></div>
+              <div id="stats"></div>
+            </div>
+            <button id="help" aria-label="Правила">?</button>
+          </div>
+          <div id="actions">
+            <button data-action="normal">
+              <canvas width="256" height="256"></canvas
+              ><span>Выстрел</span></button
+            ><button data-action="heavy">
+              <canvas width="256" height="256"></canvas
+              ><span>Мощный</span></button
+            ><button data-action="wait">
+              <canvas width="256" height="256"></canvas><span>Ждать</span>
+            </button>
+          </div>
+          <button id="start">Вмешаться</button>
+          <div id="targetbar" hidden>
+            <span id="target-info"></span
+            ><button id="confirm">Выстрелить</button
+            ><button id="cancel" aria-label="Отмена выбора">×</button>
+          </div>
+          <div id="log" aria-live="polite"></div>
+        </div>
+      </section>
+      <div id="fade"></div>
+      <dialog id="modal">
+        <h2>На причале</h2>
+        <p>
+          Выберите своего героя касанием. Детектив стреляет из револьвера на
+          расстояние до шести клеток. Ящики и люди перекрывают линию огня.
+          Коснитесь врага, проверьте траекторию и подтвердите выстрел.
+        </p>
+        <p>
+          Детектив — стрелок: 10 здоровья, 3 брони, урон 4, скорость 9,
+          перемещение 2, дальность 6. Вампир — тяжеловес: 24 здоровья, 3 брони,
+          урон 6, скорость 7, перемещение 2. До вмешательства детектив может
+          выбрать позицию у подхода, а господин остаётся рядом с нападающими.
+        </p>
+        <p>
+          Удары и выстрелы сначала снимают защиту, а без неё — здоровье. Тяжёлый
+          приём стоит 2 защиты героя; при нулевой защите — 2 здоровья. Даже если
+          цена смертельна, атака выполняется первой.
+        </p>
+        <p>
+          Чтобы рассмотреть поле, используйте + / −. При увеличении перемещайте
+          карту пальцем.
+        </p>
+        <p>
+          Оба налётчика: 6 здоровья, 1 брони, урон 2, скорость 15, перемещение
+          4. Громила: 20 здоровья, 3 брони, урон 5, скорость 8, перемещение 2.
+          Чем выше скорость, тем чаще ход. Броня зависит от одежды: у героев
+          плотные кожаные сюртуки, у налётчиков — ветхая ткань, у громилы —
+          плотный жилет.
+        </p>
+        <button id="close">Вернуться</button>
+      </dialog>
+      <div id="loading">Гавань<small>Поднимается туман…</small></div>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
