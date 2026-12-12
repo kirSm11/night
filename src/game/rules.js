@@ -9,7 +9,7 @@ export const classes = {
     hp: 10,
     damage: 4,
     heavyDamage: 6,
-    speed: 9,
+    speed: 3,
     move: 2,
     range: 6,
   },
@@ -18,7 +18,7 @@ export const classes = {
     hp: 24,
     damage: 6,
     heavyDamage: 9,
-    speed: 7,
+    speed: 2,
     move: 2,
     range: 1,
   },
@@ -27,7 +27,7 @@ export const classes = {
     hp: 6,
     damage: 2,
     heavyDamage: 3,
-    speed: 15,
+    speed: 4,
     move: 4,
     range: 1,
   },
@@ -36,7 +36,7 @@ export const classes = {
     hp: 20,
     damage: 5,
     heavyDamage: 8,
-    speed: 8,
+    speed: 3,
     move: 2,
     range: 1,
   },
@@ -54,7 +54,8 @@ export function makeUnit(classId, equipment, extra) {
     armor: dress.armor,
     maxarmor: dress.armor,
     maxhp: c.hp,
-    time: 100 / c.speed,
+    turnsTaken: 0,
+    actionsLeft: c.speed,
     drawX: extra.x,
     drawY: extra.y,
   };
@@ -75,4 +76,13 @@ export function strike(a, t, heavy) {
   return { damage, actual, armor, cost, costType };
 }
 
-export const interval = (unit) => 100 / unit.speed;
+// Speed is the action budget, not the turn frequency.
+export function refillActions(unit) {
+  unit.actionsLeft = unit.speed;
+}
+
+export function spendAction(unit) {
+  if (unit.hp <= 0 || unit.actionsLeft <= 0) return false;
+  unit.actionsLeft--;
+  return true;
+}

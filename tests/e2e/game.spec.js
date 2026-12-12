@@ -43,16 +43,46 @@ test("mobile project under /night/: story, deployment, class stats and the repor
   }));
   expect(data.shot.ok).toBe(true);
   const box = await page.locator("#board").boundingBox();
-  await page.touchscreen.tap(
-    box.x + ((data.g.OX + 6.5 * data.g.S - data.c.x) / data.c.w) * box.width,
-    box.y + ((data.g.OY + 3.5 * data.g.S - data.c.y) / data.c.h) * box.height,
-  );
+  const tapCell = (x, y) =>
+    page.touchscreen.tap(
+      box.x +
+        ((data.g.OX + (x + 0.5) * data.g.S - data.c.x) / data.c.w) * box.width,
+      box.y +
+        ((data.g.OY + (y + 0.5) * data.g.S - data.c.y) / data.c.h) * box.height,
+    );
+  await expect(page.locator("#stats")).toContainText("ОД 3/3");
+  await tapCell(6, 3);
   await expect(page.locator("#confirm")).toBeEnabled();
   await page.screenshot({
     path: testInfo.outputPath("point-blank-target.png"),
   });
   await page.locator("#confirm").tap();
   await page.waitForFunction(() => window.harborTest.state.units[2].hp === 2);
+  await page.waitForFunction(
+    () =>
+      window.harborTest.state.active?.id === 0 && !window.harborTest.state.busy,
+  );
+  await expect(page.locator("#stats")).toContainText("ОД 2/3");
+  await tapCell(6, 3);
+  await page.locator("#confirm").tap();
+  await page.waitForFunction(
+    () =>
+      window.harborTest.state.units[2].hp === 0 &&
+      !window.harborTest.state.busy,
+  );
+  await expect(page.locator("#stats")).toContainText("ОД 1/3");
+  const free = await page.evaluate(() => {
+    const api = window.harborTest;
+    const steps = [...api.paths(api.state.active).entries()];
+    return steps
+      .find(([, step]) => step.d === 1)?.[0]
+      .split(",")
+      .map(Number);
+  });
+  expect(free).toBeDefined();
+  await tapCell(...free);
+  await page.waitForFunction(() => window.harborTest.state.active?.id === 1);
+  await expect(page.locator("#stats")).toContainText("ОД 2/2");
   await page.screenshot({ path: testInfo.outputPath("shot.png") });
   expect(errors).toEqual([]);
   await page.waitForTimeout(900);

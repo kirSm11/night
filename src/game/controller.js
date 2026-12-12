@@ -3,7 +3,7 @@ import { W, H, S, OX, OY, C, R, config } from "./config.js";
 import { blocked, canDeploy, distance } from "./level.js";
 import { findPaths, findRoute } from "./pathfinding.js";
 import { lineOfSight } from "./line-of-sight.js";
-import { nextActor, previewTurns } from "./initiative.js";
+import { finishTurn, nextActor, previewTurns } from "./initiative.js";
 import { storyPages, storyCards } from "../content/story.js";
 import { assetPaths } from "../content/assets.js";
 import { createHarborRenderer } from "../render/harbor.js";
@@ -204,7 +204,7 @@ export function startGame() {
     $("#unitname").textContent = u?.name || "Отряд";
     $("#unitclass").textContent = u ? u.className.toUpperCase() : "";
     $("#stats").innerHTML = u
-      ? `${shieldSvg}<b>${u.armor}</b>${dropSvg}<b>${u.hp}</b><span class="speed">↯${u.speed}</span>`
+      ? `${shieldSvg}<b>${u.armor}</b>${dropSvg}<b>${u.hp}</b><span class="speed" title="Очки действий: скорость задаёт лимит">ОД ${phase === "fight" ? u.actionsLeft : u.speed}/${u.speed}</span>`
       : "";
     $("#unitpanel").title = u
       ? `${u.clothingName}: броня ${u.maxarmor}. Урон ${u.damage}, ход ${u.move}, дальность ${u.range}.`
@@ -212,7 +212,9 @@ export function startGame() {
     if (u) drawFace($("#unitface"), u.id, assets);
     $("#actions").hidden = phase !== "fight" || !active || active.side !== 0;
     document.querySelectorAll("[data-action]").forEach((b) => {
-      b.disabled = busy;
+      b.disabled = busy || !active?.actionsLeft;
+      if (b.dataset.action === "wait")
+        b.querySelector("span").textContent = "Конец хода";
       b.classList.toggle("chosen", b.dataset.action === mode);
       if (b.dataset.action === "normal")
         b.querySelector("span").textContent = u?.id === 0 ? "Выстрел" : "Удар";
@@ -226,11 +228,7 @@ export function startGame() {
         : phase === "fight"
           ? active.side
             ? "Ход противника"
-            : active.id === 0
-              ? `Стрелок · ход ${active.move} · урон ${active.damage} · дальность ${active.range}`
-              : moved
-                ? "Выберите врага рядом"
-                : `Ход ${active.move} · урон ${active.damage} · скорость ${active.speed}`
+            : `ОД ${active.actionsLeft}/${active.speed} · ${moved ? "Шаг использован" : `Шаг до ${active.move} кл.`} · Урон ${active.damage}`
           : "Сражение завершено";
     $("#enemy-notice").hidden = phase !== "fight" || !active?.side;
     $("#enemy-notice").textContent = active?.side
@@ -240,7 +238,7 @@ export function startGame() {
     $("#turns").innerHTML = queue
       .map(
         (u, i) =>
-          `<div class="turn ${u.side ? "enemy" : ""} ${phase === "fight" && i === 0 ? "active" : ""}" title="${u.name}"><canvas width="160" height="192" data-id="${u.id}"></canvas><small>${u.speed}</small></div>`,
+          `<div class="turn ${u.side ? "enemy" : ""} ${phase === "fight" && i === 0 ? "active" : ""}" title="${u.name} · ${u.speed} ОД за ход"><canvas width="160" height="192" data-id="${u.id}"></canvas><small>${u.speed}</small></div>`,
       )
       .join("");
     $("#turns")
@@ -254,7 +252,11 @@ export function startGame() {
   }
   function updateTarget() {
     let visible =
-      !!pickedTarget && phase === "fight" && active?.side === 0 && !busy;
+      !!pickedTarget &&
+      phase === "fight" &&
+      active?.side === 0 &&
+      active.actionsLeft > 0 &&
+      !busy;
     $("#targetbar").hidden = !visible;
     $("#actions").style.visibility = "";
     if (!visible) return;
@@ -271,7 +273,8 @@ export function startGame() {
     $("#confirm").textContent = active.id === 0 ? "Выстрелить" : "Ударить";
   }
   $("#confirm").onclick = () => {
-    if (!pickedTarget || busy) return;
+    if (!pickedTarget || busy || active?.side !== 0 || active.actionsLeft <= 0)
+      return;
     let t = pickedTarget,
       status =
         active.id === 0
@@ -320,6 +323,8 @@ export function startGame() {
   function nextTurn() {
     if (checkEnd()) return;
     active = nextActor(units);
+    BattleRules.refillActions(active);
+    turnToken++;
     selected = active;
     pickedTarget = null;
     moved = false;
@@ -328,27 +333,46 @@ export function startGame() {
     panel();
     say(
       active.side
-        ? `${active.name} ищет проход к отряду.`
-        : `Ход: ${active.name}. Перемещение ${active.move}, урон ${active.damage}.`,
+        ? `${active.name} · ${active.actionsLeft} ОД.`
+        : `Ход: ${active.name}. ${active.actionsLeft} ОД, шаг до ${active.move} клеток.`,
     );
-    if (active.side) {
-      let token = epoch;
-      setTimeout(() => {
-        if (token === epoch && scene === "combat") enemyTurn();
-      }, 900);
-    }
+    if (active.side) scheduleEnemy(720);
+  }
+  function scheduleEnemy(delay) {
+    const token = turnToken;
+    const battle = epoch;
+    setTimeout(() => {
+      if (
+        token === turnToken &&
+        battle === epoch &&
+        scene === "combat" &&
+        phase === "fight"
+      )
+        enemyTurn();
+    }, delay);
   }
   function endTurn() {
-    if (active) active.time += BattleRules.interval(active);
+    if (active) finishTurn(active);
     busy = false;
     nextTurn();
   }
+  function afterAction() {
+    if (checkEnd()) return;
+    if (active.hp <= 0 || active.actionsLeft === 0) {
+      endTurn();
+    } else if (active.side) {
+      busy = true;
+      panel();
+      scheduleEnemy(270);
+    } else {
+      busy = false;
+      panel();
+    }
+  }
   function moveUnit(u, x, y, then) {
     let path = route(u, x, y);
-    if (!path.length) {
-      then?.();
-      return;
-    }
+    if (!path.length || moved || !BattleRules.spendAction(u)) return false;
+    moved = true;
     busy = true;
     let from = [u.x, u.y];
     u.x = x;
@@ -362,9 +386,16 @@ export function startGame() {
       epoch,
     };
     panel();
+    return true;
   }
   function attack(a, t, heavy) {
-    if (busy && !a.side) return;
+    if (
+      a !== active ||
+      t.hp <= 0 ||
+      (busy && !a.side) ||
+      !BattleRules.spendAction(a)
+    )
+      return;
     busy = true;
     attackAnim = { a, t, heavy, start: performance.now(), hit: false, epoch };
     say(`${a.name} → ${t.name} · ${heavy ? "ТЯЖЁЛЫЙ УДАР" : "УДАР"}`);
@@ -398,11 +429,12 @@ export function startGame() {
     let a = active,
       targets = units.filter((u) => !u.side && u.hp > 0);
     let t = targets.sort((u, v) => distance(a, u) - distance(a, v))[0];
-    if (!t) return;
+    if (!t || a.actionsLeft <= 0) return endTurn();
     if (distance(a, t) === 1) {
       attack(a, t, false);
       return;
     }
+    if (moved) return endTurn();
     let all = paths(a, 50),
       adj = [];
     for (let tar of targets)
@@ -420,30 +452,15 @@ export function startGame() {
     adj.sort((u, v) => u.d - v.d);
     if (!adj.length) {
       say(`${a.name}: проход перекрыт.`);
-      let token = epoch;
-      setTimeout(() => {
-        if (token === epoch && scene === "combat") endTurn();
-      }, 500);
-      return;
-    }
-    t = adj[0].t;
-    let full = route(a, adj[0].x, adj[0].y, 50),
-      p = full[Math.min(full.length, a.move) - 1];
-    if (!p) {
       endTurn();
       return;
     }
-    moveUnit(a, p[0], p[1], () => {
-      if (distance(a, t) === 1) attack(a, t, false);
-      else {
-        say(`${a.name} приблизился. Очередь переходит дальше.`);
-        let token = epoch;
-        setTimeout(() => {
-          if (token === epoch) endTurn();
-        }, 450);
-      }
-    });
+    const nearest = adj[0];
+    const full = route(a, nearest.x, nearest.y, 50);
+    const p = full[Math.min(full.length, a.move) - 1];
+    if (!p || !moveUnit(a, p[0], p[1], afterAction)) endTurn();
   }
+
   document.querySelectorAll("[data-action]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -455,7 +472,7 @@ export function startGame() {
           mode = b.dataset.action;
           say(
             mode === "heavy"
-              ? `Урон ${active.heavyDamage}. Цена: 2 брони, без неё — 2 здоровья.`
+              ? `Урон ${active.heavyDamage}. Цена: 1 ОД и 2 брони, без неё — 2 здоровья.`
               : `${active.id === 0 ? "Выстрел" : "Удар"}: урон ${active.damage}. Выберите цель.`,
           );
           panel();
@@ -533,13 +550,16 @@ export function startGame() {
       updateTarget();
       return;
     }
-    if (!occupied(p.x, p.y) && !moved && paths(active).has(`${p.x},${p.y}`)) {
+    if (
+      !occupied(p.x, p.y) &&
+      !moved &&
+      active.actionsLeft > 0 &&
+      paths(active).has(`${p.x},${p.y}`)
+    ) {
       pickedTarget = null;
-      moved = true;
       moveUnit(active, p.x, p.y, () => {
-        busy = false;
-        say(`${active.name} на позиции. Выберите цель.`);
-        panel();
+        say(`${active.name} на позиции. Осталось ${active.actionsLeft} ОД.`);
+        afterAction();
       });
     }
   };
@@ -578,7 +598,7 @@ export function startGame() {
       }
       if (k >= 1) {
         attackAnim = null;
-        if (!checkEnd()) endTurn();
+        afterAction();
       }
     }
   }
