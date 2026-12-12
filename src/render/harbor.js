@@ -1,4 +1,4 @@
-import { W, H } from "../game/config.js";
+import { W, H, spriteRects } from "../game/config.js";
 import { createSurface } from "./surface.js";
 export function createHarborRenderer(assets) {
   const { canvas, context: hc } = createSurface();
@@ -31,7 +31,55 @@ export function createHarborRenderer(assets) {
     hc.drawImage(assets.objects, x, y, w, h, x, y, w, h);
     hc.restore();
   }
-  function drawHarbor(t) {
+  let currentScene = 0,
+    previousScene = 0,
+    changedAt = -2000;
+  function storyFigures(index, sec) {
+    if (index === 0) {
+      // A close portrait establishes the pistol bearer before the camera opens out.
+      hc.drawImage(
+        assets.portrait,
+        880,
+        70 + Math.sin(sec * 0.8) * 2,
+        710,
+        970,
+      );
+      return;
+    }
+    function figure(id, x, floor, height, mirror = false) {
+      const r = spriteRects[id],
+        width = (height * r[2]) / r[3];
+      hc.save();
+      hc.translate(x, floor);
+      hc.fillStyle = "#172b2844";
+      hc.beginPath();
+      hc.ellipse(0, 0, width * 0.38, 13, 0, 0, Math.PI * 2);
+      hc.fill();
+      if (mirror) hc.scale(-1, 1);
+      hc.drawImage(
+        assets.sprites,
+        ...r,
+        -width / 2,
+        -height + Math.sin(sec + id) * 1.4,
+        width,
+        height,
+      );
+      hc.restore();
+    }
+    figure(1, 1160, 760, 410);
+    figure(2, 1460, 900, 520, true);
+    if (index >= 2) {
+      figure(4, 750, 890, 470);
+      figure(3, 960, 960, 580);
+    }
+  }
+  function drawHarbor(t, sceneIndex = 0) {
+    sceneIndex = Math.max(0, Math.min(2, sceneIndex));
+    if (sceneIndex !== currentScene) {
+      previousScene = currentScene;
+      currentScene = sceneIndex;
+      changedAt = t;
+    }
     let sec = t / 1000;
     hc.clearRect(0, 0, W, H);
     hc.drawImage(assets.plate, 0, 0, W, H);
@@ -135,18 +183,17 @@ export function createHarborRenderer(assets) {
     hc.clip(foreground);
     hc.drawImage(assets.plate, 0, 0, W, H);
     hc.restore();
-    // Quiet establishing scene: exactly two story NPCs. No assault state is rendered.
-    hc.save();
-    hc.fillStyle = "rgba(65,61,44,.16)";
-    for (let [x, y] of [
-      [1290, 568],
-      [1450, 568],
-    ]) {
-      hc.beginPath();
-      hc.ellipse(x, y, 24, 5, 0, 0, Math.PI * 2);
-      hc.fill();
+    const blend = Math.min(1, Math.max(0, (t - changedAt) / 1400));
+    const eased = blend * blend * (3 - 2 * blend);
+    if (eased < 1) {
+      hc.save();
+      hc.globalAlpha = 1 - eased;
+      storyFigures(previousScene, sec);
+      hc.restore();
     }
-    hc.drawImage(assets.quiet, 0, 0, 1536, 1024, 1170, 333, 360, 240);
+    hc.save();
+    hc.globalAlpha = eased;
+    storyFigures(currentScene, sec);
     hc.restore();
     // Expanding bow ripples, confined to water.
     hc.save();

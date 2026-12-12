@@ -10,7 +10,15 @@ export function createSurface() {
 export function presentFrame(source, out, camera, background) {
   out.setTransform(1, 0, 0, 1, 0, 0);
   out.clearRect(0, 0, RENDER_WIDTH, RENDER_HEIGHT);
-  out.drawImage(background, 0, 0, RENDER_WIDTH, RENDER_HEIGHT);
+  if (camera.h > H) {
+    const backdrop = out.createLinearGradient(0, 0, 0, RENDER_HEIGHT);
+    backdrop.addColorStop(0, "#233c3c");
+    backdrop.addColorStop(1, "#101f24");
+    out.fillStyle = backdrop;
+    out.fillRect(0, 0, RENDER_WIDTH, RENDER_HEIGHT);
+  } else {
+    out.drawImage(background, 0, 0, RENDER_WIDTH, RENDER_HEIGHT);
+  }
   out.imageSmoothingEnabled = true;
   out.imageSmoothingQuality = "high";
   out.drawImage(

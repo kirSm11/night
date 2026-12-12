@@ -5,9 +5,9 @@ export const W = 1672,
   OY = 294,
   C = 9,
   R = 5;
-export const RENDER_WIDTH = 3840,
-  RENDER_HEIGHT = 2160;
-export const config = { cost: 2, range: 6 };
+export const RENDER_WIDTH = 1920,
+  RENDER_HEIGHT = 1080;
+export const config = { cost: 2, range: 5 };
 export const spriteRects = [
   [0, 120, 355, 680],
   [355, 125, 364, 675],

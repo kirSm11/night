@@ -1,43 +1,43 @@
 export const clothing = {
   leatherCoat: { name: "Плотный кожаный сюртук", armor: 3 },
-  wornCloth: { name: "Ветхая куртка", armor: 1 },
-  heavyVest: { name: "Плотный жилет", armor: 3 },
+  wornCloth: { name: "Ветхая куртка", armor: 5 },
+  heavyVest: { name: "Плотный жилет", armor: 8 },
 };
 export const classes = {
   shooter: {
     name: "Стрелок",
     hp: 10,
     damage: 4,
-    heavyDamage: 6,
-    speed: 3,
-    move: 2,
-    range: 6,
+    heavyDamage: 7,
+    speed: 8,
+    move: 8,
+    range: 5,
   },
   vampire: {
     name: "Тяжеловес",
-    hp: 24,
+    hp: 18,
     damage: 6,
     heavyDamage: 9,
-    speed: 2,
-    move: 2,
+    speed: 6,
+    move: 6,
     range: 1,
   },
   raider: {
     name: "Налётчик",
-    hp: 6,
-    damage: 2,
+    hp: 5,
+    damage: 3,
     heavyDamage: 3,
-    speed: 4,
-    move: 4,
+    speed: 8,
+    move: 8,
     range: 1,
   },
   bruiser: {
     name: "Тяжеловес",
-    hp: 20,
-    damage: 5,
-    heavyDamage: 8,
-    speed: 3,
-    move: 2,
+    hp: 15,
+    damage: 6,
+    heavyDamage: 6,
+    speed: 5,
+    move: 5,
     range: 1,
   },
 };
@@ -69,9 +69,10 @@ export function strike(a, t, heavy) {
   let cost = 0,
     costType = null;
   if (heavy) {
-    costType = a.armor > 0 ? "armor" : "hp";
-    cost = Math.min(a[costType], 2);
-    a[costType] = Math.max(0, a[costType] - 2);
+    costType = "hp";
+    const price = a.classId === "shooter" ? 2 : 3;
+    cost = Math.min(a.hp, price);
+    a.hp = Math.max(0, a.hp - price);
   }
   return { damage, actual, armor, cost, costType };
 }
@@ -81,8 +82,22 @@ export function refillActions(unit) {
   unit.actionsLeft = unit.speed;
 }
 
-export function spendAction(unit) {
-  if (unit.hp <= 0 || unit.actionsLeft <= 0) return false;
-  unit.actionsLeft--;
+export function spendAction(unit, amount = 1) {
+  if (
+    unit.hp <= 0 ||
+    amount <= 0 ||
+    !Number.isInteger(amount) ||
+    unit.actionsLeft < amount
+  )
+    return false;
+  unit.actionsLeft -= amount;
+  return true;
+}
+
+export const attackCost = (heavy = false) => (heavy ? 5 : 2);
+export function defend(unit) {
+  if (unit.hp <= 0 || unit.actionsLeft !== unit.speed) return false;
+  unit.armor = Math.min(unit.maxarmor, unit.armor + 2);
+  unit.actionsLeft = 0;
   return true;
 }

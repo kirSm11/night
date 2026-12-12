@@ -21,6 +21,7 @@ export function startGame() {
   const $ = (s) => document.querySelector(s);
   let scene = "opening",
     page = 0,
+    storyElapsed = 0,
     paused = matchMedia("(prefers-reduced-motion: reduce)").matches,
     clock = 0,
     last = 0,
@@ -41,7 +42,18 @@ export function startGame() {
     ),
   );
   function renderStory() {
-    $("#story").textContent = storyCards[page];
+    storyElapsed = 0;
+    const story = $("#story");
+    story.getAnimations().forEach((a) => a.cancel());
+    story.textContent = storyCards[page];
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+      story.animate(
+        [
+          { opacity: 0, transform: "translateY(12px)", filter: "blur(3px)" },
+          { opacity: 1, transform: "translateY(0)", filter: "blur(0)" },
+        ],
+        { duration: 1100, fill: "both", easing: "ease-out" },
+      );
     $("#page").textContent = `${page + 1} / ${storyCards.length}`;
     $("#next").textContent =
       page === storyCards.length - 1 ? "Вмешаться →" : "Далее →";
@@ -111,6 +123,7 @@ export function startGame() {
     active = null,
     phase = "deploy",
     mode = "normal",
+    abilityMenu = false,
     moved = false,
     hover = null,
     busy = false,
@@ -127,10 +140,10 @@ export function startGame() {
   function deployCell(x, y) {
     return canDeploy(selected, x, y);
   }
-  function paths(u, limit = u.move) {
+  function paths(u, limit = u.actionsLeft) {
     return findPaths(u, { blocked, units }, limit);
   }
-  function route(u, x, y, limit = u.move) {
+  function route(u, x, y, limit = u.actionsLeft) {
     return findRoute(u, x, y, { blocked, units }, limit);
   }
   function reset() {
@@ -143,14 +156,14 @@ export function startGame() {
     units = [
       BattleRules.makeUnit("shooter", "leatherCoat", {
         id: 0,
-        name: "Детектив",
+        name: "Джон",
         x: 2,
         y: 4,
         side: 0,
       }),
       BattleRules.makeUnit("vampire", "leatherCoat", {
         id: 1,
-        name: "Вампир",
+        name: "Толстяк",
         x: 5,
         y: 3,
         side: 0,
@@ -212,15 +225,30 @@ export function startGame() {
     if (u) drawFace($("#unitface"), u.id, assets);
     $("#actions").hidden = phase !== "fight" || !active || active.side !== 0;
     document.querySelectorAll("[data-action]").forEach((b) => {
-      b.disabled = busy || !active?.actionsLeft;
+      const action = b.dataset.action;
+      b.hidden =
+        action === "heavy"
+          ? !abilityMenu
+          : abilityMenu && ["normal", "wait", "defense"].includes(action);
+      b.disabled =
+        busy ||
+        !active?.actionsLeft ||
+        (["normal", "heavy"].includes(action) &&
+          active.actionsLeft < BattleRules.attackCost(action === "heavy")) ||
+        (action === "defense" && active.actionsLeft !== active.speed);
+      if (action === "abilities")
+        b.querySelector("span").textContent = abilityMenu
+          ? "Назад"
+          : "Способности";
       if (b.dataset.action === "wait")
         b.querySelector("span").textContent = "Конец хода";
       b.classList.toggle("chosen", b.dataset.action === mode);
       if (b.dataset.action === "normal")
-        b.querySelector("span").textContent = u?.id === 0 ? "Выстрел" : "Удар";
+        b.querySelector("span").textContent =
+          u?.id === 0 ? "Выстрел · 2 ОД" : "Удар · 2 ОД";
       if (b.dataset.action === "heavy")
         b.querySelector("span").textContent =
-          u?.id === 0 ? "Мощный" : "Тяжёлый";
+          u?.id === 0 ? "Меткий · 5 ОД" : "Мощный · 5 ОД";
     });
     $("#hint").textContent =
       phase === "deploy"
@@ -228,7 +256,7 @@ export function startGame() {
         : phase === "fight"
           ? active.side
             ? "Ход противника"
-            : `ОД ${active.actionsLeft}/${active.speed} · ${moved ? "Шаг использован" : `Шаг до ${active.move} кл.`} · Урон ${active.damage}`
+            : `ОД ${active.actionsLeft}/${active.speed} · Шаг — 1 ОД · Урон ${active.damage}`
           : "Сражение завершено";
     $("#enemy-notice").hidden = phase !== "fight" || !active?.side;
     $("#enemy-notice").textContent = active?.side
@@ -269,7 +297,9 @@ export function startGame() {
           };
     $("#target-info").textContent =
       `${pickedTarget.name} · ♥ ${pickedTarget.hp} · ◈ ${pickedTarget.armor}${status.ok ? "" : ` · ${status.reason}`}`;
-    $("#confirm").disabled = !status.ok;
+    $("#confirm").disabled =
+      !status.ok ||
+      active.actionsLeft < BattleRules.attackCost(mode === "heavy");
     $("#confirm").textContent = active.id === 0 ? "Выстрелить" : "Ударить";
   }
   $("#confirm").onclick = () => {
@@ -329,12 +359,13 @@ export function startGame() {
     pickedTarget = null;
     moved = false;
     mode = "normal";
+    abilityMenu = false;
     busy = !!active.side;
     panel();
     say(
       active.side
         ? `${active.name} · ${active.actionsLeft} ОД.`
-        : `Ход: ${active.name}. ${active.actionsLeft} ОД, шаг до ${active.move} клеток.`,
+        : `Ход: ${active.name}. ${active.actionsLeft} ОД, каждая клетка стоит 1 ОД.`,
     );
     if (active.side) scheduleEnemy(720);
   }
@@ -371,8 +402,7 @@ export function startGame() {
   }
   function moveUnit(u, x, y, then) {
     let path = route(u, x, y);
-    if (!path.length || moved || !BattleRules.spendAction(u)) return false;
-    moved = true;
+    if (!path.length || !BattleRules.spendAction(u, path.length)) return false;
     busy = true;
     let from = [u.x, u.y];
     u.x = x;
@@ -393,7 +423,7 @@ export function startGame() {
       a !== active ||
       t.hp <= 0 ||
       (busy && !a.side) ||
-      !BattleRules.spendAction(a)
+      !BattleRules.spendAction(a, BattleRules.attackCost(heavy))
     )
       return;
     busy = true;
@@ -430,11 +460,11 @@ export function startGame() {
       targets = units.filter((u) => !u.side && u.hp > 0);
     let t = targets.sort((u, v) => distance(a, u) - distance(a, v))[0];
     if (!t || a.actionsLeft <= 0) return endTurn();
-    if (distance(a, t) === 1) {
+    if (distance(a, t) === 1 && a.actionsLeft >= 2) {
       attack(a, t, false);
       return;
     }
-    if (moved) return endTurn();
+    if (distance(a, t) === 1) return endTurn();
     let all = paths(a, 50),
       adj = [];
     for (let tar of targets)
@@ -457,7 +487,7 @@ export function startGame() {
     }
     const nearest = adj[0];
     const full = route(a, nearest.x, nearest.y, 50);
-    const p = full[Math.min(full.length, a.move) - 1];
+    const p = full[Math.min(full.length, a.actionsLeft) - 1];
     if (!p || !moveUnit(a, p[0], p[1], afterAction)) endTurn();
   }
 
@@ -465,15 +495,24 @@ export function startGame() {
     (b) =>
       (b.onclick = () => {
         if (busy || phase !== "fight" || active.side) return;
-        if (b.dataset.action === "wait") {
+        if (b.dataset.action === "abilities") {
+          abilityMenu = !abilityMenu;
+          mode = "normal";
+          panel();
+        } else if (b.dataset.action === "defense") {
+          if (BattleRules.defend(active)) {
+            say(`${active.name}: оборона, восстановлено до 2 брони.`);
+            endTurn();
+          }
+        } else if (b.dataset.action === "wait") {
           say(`${active.name} завершает ход.`);
           endTurn();
         } else {
           mode = b.dataset.action;
           say(
             mode === "heavy"
-              ? `Урон ${active.heavyDamage}. Цена: 1 ОД и 2 брони, без неё — 2 здоровья.`
-              : `${active.id === 0 ? "Выстрел" : "Удар"}: урон ${active.damage}. Выберите цель.`,
+              ? `Урон ${active.heavyDamage}. Цена: 5 ОД и ${active.id === 0 ? 2 : 3} здоровья.`
+              : `${active.id === 0 ? "Выстрел" : "Удар"}: 2 ОД, урон ${active.damage}. Выберите цель.`,
           );
           panel();
         }
@@ -552,7 +591,6 @@ export function startGame() {
     }
     if (
       !occupied(p.x, p.y) &&
-      !moved &&
       active.actionsLeft > 0 &&
       paths(active).has(`${p.x},${p.y}`)
     ) {
@@ -632,7 +670,15 @@ export function startGame() {
     if (!paused) clock += dt;
     if (ready) {
       if (scene === "opening") {
-        harborRenderer.render(clock);
+        if (!paused && !transitionBusy) storyElapsed += dt;
+        if (storyElapsed > [9000, 13000, 30000][page]) {
+          storyElapsed = 0;
+          if (page < storyCards.length - 1) {
+            page++;
+            renderStory();
+          } else transition("combat");
+        }
+        harborRenderer.render(clock, page);
         present(harborRenderer.canvas, harOut, "intro");
       } else {
         updateAnimations(t);

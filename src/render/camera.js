@@ -22,6 +22,18 @@ export function calculateCamera(
       h,
     };
   }
+  if (portrait) {
+    // Fit the complete tactical width. Extra world space becomes a painted backdrop,
+    // leaving room for the turn queue and the bottom action tray.
+    const w = 1200 / zoom,
+      h = w / ratio;
+    return {
+      x: 310 + (9 * 112) / 2 - w / 2 + panX,
+      y: 565 - h * 0.48 + panY,
+      w,
+      h,
+    };
+  }
   let h = Math.min(H, (small ? 775 : H) / zoom),
     w = h * ratio;
   if (w > W) {

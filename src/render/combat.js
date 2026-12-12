@@ -46,14 +46,14 @@ export function createCombatRenderer({
           ctx.fillStyle = deploy
             ? "#d4b76836"
             : reach.has(`${x},${y}`)
-              ? "#4ebbb34a"
-              : "#0a1f2915";
+              ? "#65bac034"
+              : "#0a1f2905";
           ctx.fillRect(px + 1, py + 1, S - 2, S - 2);
-          ctx.strokeStyle = "#06182088";
-          ctx.lineWidth = 4;
+          ctx.strokeStyle = "#25342d55";
+          ctx.lineWidth = 2;
           ctx.strokeRect(px, py, S, S);
-          ctx.strokeStyle = deploy ? "#e4c78ed9" : "#e0d1b399";
-          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = deploy ? "#e4c78ed9" : "#e9dcc15e";
+          ctx.lineWidth = 1;
           ctx.strokeRect(px, py, S, S);
           if (hover?.x === x && hover?.y === y) {
             ctx.strokeStyle = "#ffe2a6";
@@ -144,7 +144,13 @@ export function createCombatRenderer({
       ctx.ellipse(0, 3, 44, 12, 0, 0, Math.PI * 2);
       ctx.fill();
       let isActive = u === active || (phase === "deploy" && u === selected);
-      ctx.strokeStyle = isActive ? "#ffdda0" : u.side ? "#b16f5b" : "#b3d2c4";
+      ctx.strokeStyle = isActive
+        ? "#ffdda0"
+        : u === pickedTarget
+          ? "#ff9b71"
+          : u.side
+            ? "#d2866e"
+            : "#93d1cd";
       ctx.lineWidth = isActive ? 3 : 1.5;
       ctx.fillStyle = u.side ? "#9b4f3d44" : "#61bfb13b";
       ctx.fillRect(-S * 0.42, -S * 0.56, S * 0.84, S * 0.69);
@@ -182,112 +188,61 @@ export function createCombatRenderer({
       ctx.restore();
     }
     function drawUnitBadges(u, x, y, isActive) {
-      let originalX = x,
-        originalY = y;
-      let crowded = units.some(
-        (v) =>
-          v !== u &&
-          v.hp > 0 &&
-          Math.abs(visualPosition(v).x - x) < 100 &&
-          y + 22 > visualPosition(v).y - 215 &&
-          y + 22 < visualPosition(v).y + 5,
+      const c = cameraFor("battle");
+      const scale = Math.max(
+        1,
+        (c.h > H ? 10 : 13) / ((22 * cv.getBoundingClientRect().width) / c.w),
       );
-      if (crowded) {
-        let candidates = [x - 112, x + 112];
-        let free = candidates.find(
-          (px) =>
-            !units.some(
-              (v) =>
-                v !== u &&
-                v.hp > 0 &&
-                Math.abs(visualPosition(v).x - px) < 95 &&
-                y + 22 > visualPosition(v).y - 215 &&
-                y + 22 < visualPosition(v).y + 5,
-            ),
-        );
-        if (free !== undefined) x = free;
-        else y -= 245;
-      }
-      let c = cameraFor("battle"),
-        screenScale = cv.getBoundingClientRect().width / c.w,
-        badgeScale = Math.max(1, 14 / (26 * screenScale));
-      let r = cv.getBoundingClientRect(),
-        sx = ((x - c.x) / c.w) * r.width + r.x,
-        sy = ((y + 22 - c.y) / c.h) * r.height + r.y;
-      for (let el of [$("#unitpanel"), $("#actions"), $("#targetbar")]) {
-        if (el.hidden) continue;
-        let box = el.getBoundingClientRect();
-        if (
-          sx + 30 > box.left &&
-          sx - 30 < box.right &&
-          sy + 20 > box.top &&
-          sy - 20 < box.bottom
-        ) {
-          y = originalY - 245;
-          break;
-        }
-      }
       ctx.save();
-      if (x !== originalX || y !== originalY) {
-        ctx.strokeStyle = "#d5bd8577";
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(originalX, originalY + 5);
-        ctx.lineTo(x, y + 22);
-        ctx.stroke();
-      }
-      ctx.translate(x, y + 22);
-      ctx.scale(badgeScale, badgeScale);
-      ctx.shadowColor = "#172b25aa";
-      ctx.shadowBlur = 5;
+      const crowded =
+        c.h > H &&
+        units.some(
+          (v) =>
+            v !== u &&
+            v.hp > 0 &&
+            v.y === u.y &&
+            Math.abs(v.x - u.x) === 1 &&
+            v.id < u.id,
+        );
+      ctx.translate(x, y - (u.id === 1 ? 250 : 240) - (crowded ? 90 : 0));
+      ctx.scale(scale, scale);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = "bold 19px Georgia";
+      ctx.strokeStyle = "#17251e";
+      ctx.lineWidth = 5;
+      ctx.strokeText(u.name, 0, -20);
+      ctx.fillStyle = isActive ? "#ffe2a6" : "#f4ead6";
+      ctx.fillText(u.name, 0, -20);
+      const width = 94;
       for (let i = 0; i < 2; i++) {
-        let px = i ? 25 : -25;
-        ctx.beginPath();
-        if (i === 0) {
-          ctx.moveTo(px - 21, -18);
-          ctx.lineTo(px, -23);
-          ctx.lineTo(px + 21, -18);
-          ctx.lineTo(px + 18, 10);
-          ctx.lineTo(px, 25);
-          ctx.lineTo(px - 18, 10);
-        } else {
-          ctx.moveTo(px, -25);
-          ctx.bezierCurveTo(px - 10, -9, px - 23, 0, px - 21, 10);
-          ctx.bezierCurveTo(px - 18, 32, px + 21, 32, px + 21, 9);
-          ctx.bezierCurveTo(px + 21, -2, px + 7, -13, px, -25);
-        }
-        ctx.closePath();
-        let g = ctx.createLinearGradient(0, -24, 0, 26);
-        g.addColorStop(0, i ? "#913f35" : "#315f70");
-        g.addColorStop(1, i ? "#482320" : "#183940");
-        ctx.fillStyle = g;
-        ctx.fill();
-        ctx.strokeStyle = isActive ? "#f4d28a" : "#d0b37b";
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = "#fff0cc";
-        ctx.strokeStyle = "#142e2c";
+        const py = i * 19,
+          value = i ? u.hp : u.armor;
+        const max = i ? u.maxhp || u.hp : u.maxarmor;
+        ctx.fillStyle = "#14231fed";
+        ctx.fillRect(-width / 2 - 1, py - 1, width + 2, 17);
+        const gradient = ctx.createLinearGradient(0, py, 0, py + 15);
+        gradient.addColorStop(0, i ? "#bf6551" : "#659aaf");
+        gradient.addColorStop(1, i ? "#762e29" : "#2c5868");
+        ctx.fillStyle = gradient;
+        ctx.fillRect(
+          -width / 2,
+          py,
+          width * Math.min(1, value / (max || 1)),
+          15,
+        );
+        ctx.strokeStyle = isActive ? "#dfbf79" : "#a29274";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(-width / 2, py, width, 15);
+        ctx.font = "bold 16px Georgia";
         ctx.lineWidth = 3;
-        ctx.font = "bold 26px Georgia";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        let val = String(i ? u.hp : u.armor);
-        ctx.strokeText(val, px, 3);
-        ctx.fillText(val, px, 3);
+        ctx.strokeStyle = "#14231f";
+        const label = (i ? "♥ " : "◆ ") + value;
+        ctx.strokeText(label, 0, py + 8);
+        ctx.fillStyle = "#fff3d4";
+        ctx.fillText(label, 0, py + 8);
       }
       ctx.restore();
-      if (isActive || (hover?.x === u.x && hover?.y === u.y)) {
-        ctx.save();
-        ctx.font = "17px Georgia";
-        ctx.textAlign = "center";
-        ctx.strokeStyle = "#163027";
-        ctx.lineWidth = 4;
-        ctx.strokeText(u.name, originalX, originalY - (u.id === 1 ? 238 : 228));
-        ctx.fillStyle = "#f5dfb0";
-        ctx.fillText(u.name, originalX, originalY - (u.id === 1 ? 238 : 228));
-        ctx.restore();
-      }
     }
     function drawBattle(t) {
       ctx.clearRect(0, 0, W, H);
@@ -339,7 +294,8 @@ export function createCombatRenderer({
         ctx.lineWidth = 5;
         ctx.strokeStyle = "#0b1821";
         ctx.strokeText(e.text, x, y - 50 - k * 65);
-        ctx.fillStyle = e.label === "ЗАЩИТА" ? "#a2e3dc" : "#f2b79a";
+        ctx.fillStyle =
+          e.label === "ЗАЩИТА" || e.label === "БРОНЯ" ? "#a2e3dc" : "#f2b79a";
         ctx.fillText(e.text, x, y - 50 - k * 65);
         ctx.font = "13px Georgia";
         ctx.fillText(e.label, x, y - 28 - k * 65);

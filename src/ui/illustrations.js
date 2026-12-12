@@ -20,6 +20,57 @@ export function drawActionIcons(u, assets) {
       c = b.querySelector("canvas"),
       g = c.getContext("2d");
     g.clearRect(0, 0, 256, 256);
+    if (a === "defense" || a === "abilities") {
+      g.save();
+      g.translate(128, 128);
+      g.shadowColor = "#d4af6855";
+      g.shadowBlur = 14;
+      g.strokeStyle = "#d7b777";
+      g.fillStyle = "#254540";
+      g.lineWidth = 6;
+      g.beginPath();
+      g.arc(0, 0, 91, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+      g.shadowBlur = 0;
+      g.strokeStyle = "#f0d7a4";
+      g.fillStyle = "#8c7245";
+      g.lineWidth = 6;
+      g.beginPath();
+      if (a === "defense") {
+        g.moveTo(-44, -49);
+        g.lineTo(0, -62);
+        g.lineTo(44, -49);
+        g.lineTo(37, 18);
+        g.quadraticCurveTo(22, 42, 0, 58);
+        g.quadraticCurveTo(-22, 42, -37, 18);
+        g.closePath();
+        g.fill();
+        g.stroke();
+        g.beginPath();
+        g.moveTo(0, -45);
+        g.lineTo(0, 35);
+        g.moveTo(-27, -11);
+        g.lineTo(27, -11);
+        g.stroke();
+      } else {
+        for (let j = 0; j < 8; j++) {
+          const angle = (j * Math.PI) / 4 - Math.PI / 2,
+            r = j % 2 ? 20 : 64;
+          g.lineTo(Math.cos(angle) * r, Math.sin(angle) * r);
+        }
+        g.closePath();
+        g.fill();
+        g.stroke();
+        g.fillStyle = "#ffe8b5";
+        g.beginPath();
+        g.arc(0, 0, 10, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.restore();
+      continue;
+    }
+
     g.drawImage(assets.medals, i * 434.4 + 16, 140, 408, 426, 0, 0, 256, 256);
   }
 }

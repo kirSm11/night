@@ -788,3 +788,233 @@ dialog button {
     transition: none !important;
   }
 }
+/* Ink, brass and sea mist: a quiet cinematic opening. */
+body {
+  background: #151c1c;
+}
+#opening {
+  animation: harbor-reveal 2.2s ease-out both;
+}
+#opening::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 120px #07171966;
+}
+#narrator {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 60px max(8%, calc((100vw - 1100px) / 2)) 24px;
+  gap: 14px;
+  background: linear-gradient(transparent, #0b171cda 48%, #0b171cf0);
+  z-index: 2;
+}
+#story {
+  max-width: 1100px;
+  font-size: clamp(17px, 1.65vw, 25px);
+  line-height: 1.6;
+  min-height: 0;
+  color: #f3e8d1;
+  text-shadow: 0 2px 6px #000;
+}
+#narrator footer {
+  justify-content: flex-end;
+}
+#dots {
+  display: none;
+}
+#next {
+  font-size: 14px;
+  letter-spacing: 0.05em;
+  color: #d5bb86;
+}
+#fade {
+  background: #101c20;
+}
+#turns {
+  gap: 7px;
+  padding: 6px 12px 10px;
+  background: linear-gradient(#1f2428ed, #1f2428bb);
+  border: 1px solid #aa875c;
+  box-shadow: 0 4px 18px #0007;
+}
+.turn,
+.turn canvas {
+  clip-path: none;
+}
+.turn {
+  width: 52px;
+  height: 62px;
+  border: 1px solid #bd9d69;
+  padding: 2px;
+}
+.turn.enemy {
+  border-color: #a66553;
+}
+.turn.active {
+  outline: 2px solid #f3d09a;
+  transform: translateY(2px);
+}
+#battle-ui::before {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 135px;
+  background: linear-gradient(transparent, #131d20ec 35%);
+  border-bottom: 3px solid #957548;
+}
+#unitpanel {
+  width: 32%;
+  max-width: 420px;
+}
+#actions {
+  gap: 10px;
+  right: 25px;
+}
+#actions button {
+  width: 92px;
+}
+#actions span {
+  font-size: 13px;
+  white-space: nowrap;
+  padding: 6px;
+}
+#hint {
+  left: 33%;
+  right: 38%;
+  bottom: 22px;
+}
+#log {
+  top: 105px;
+  left: 25%;
+  right: 25%;
+  font-size: 13px;
+}
+#enemy-notice {
+  top: 92px;
+}
+#targetbar {
+  bottom: 130px;
+  background: #182326ed;
+  border: 1px solid #957548;
+  padding: 12px;
+}
+@keyframes harbor-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+@media (max-width: 700px) {
+  #narrator {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 45px 22px 18px;
+  }
+  #story {
+    font-size: 17px;
+    line-height: 1.5;
+  }
+  .turn {
+    width: 37px;
+    height: 46px;
+  }
+  #turns {
+    top: 8px;
+    gap: 4px;
+    padding: 4px 7px;
+  }
+  #phase {
+    top: 70px;
+    position: absolute;
+    font-size: 10px;
+  }
+  #log {
+    top: 108px;
+    left: 10%;
+    right: 10%;
+    font-size: 11px;
+  }
+  #unitpanel {
+    width: 100%;
+    bottom: 108px;
+    max-width: 100%;
+    min-height: 65px;
+    padding: 0 18px;
+    background: linear-gradient(90deg, #172425ee, transparent);
+    align-items: center;
+  }
+  #unitface {
+    width: 60px;
+    height: 65px;
+  }
+  #unitpanel > div {
+    padding: 0;
+  }
+  #unitname {
+    font-size: 15px;
+  }
+  #unitclass {
+    margin: 3px 0;
+  }
+  #help {
+    left: auto;
+    right: 16px;
+    bottom: 8px;
+  }
+  #actions {
+    bottom: 12px;
+    left: 8px;
+    right: 8px;
+    justify-content: center;
+    gap: 8px;
+  }
+  #actions button {
+    width: 80px;
+    min-height: 82px;
+  }
+  #actions canvas {
+    width: 62px;
+    height: 62px;
+  }
+  #actions span {
+    font-size: 11px;
+    min-width: 66px;
+  }
+  #hint {
+    bottom: 205px;
+    left: 12%;
+    right: 12%;
+    font-size: 11px;
+  }
+  #targetbar {
+    bottom: 215px;
+    right: 12px;
+    max-width: calc(100% - 24px);
+  }
+  #start {
+    bottom: 25px;
+  }
+  #battle-ui::before {
+    height: 195px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #opening {
+    animation: none;
+  }
+  * {
+    scroll-behavior: auto;
+  }
+}
