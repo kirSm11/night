@@ -80,6 +80,7 @@ function startBattle() {
   token++;
   scene = "battle";
   battle = Engine.createBattle();
+  board.fit();
   busy = false;
   menu = false;
   mode = "normal";
@@ -224,6 +225,13 @@ function updateTarget() {
     t && t.hp > 0 && u && !u.side && !busy && battle.status === "playing";
   $("#target").hidden = !visible;
   if (!visible) return;
+  if (!t.side) {
+    $("#target-text").textContent =
+      `${t.name} · ◆ ${t.armor}/${t.maxArmor} · ♥ ${t.hp}/${t.maxHp}`;
+    $("#confirm").hidden = true;
+    return;
+  }
+  $("#confirm").hidden = false;
   const status = Engine.canAttack(battle, t.id, mode === "heavy");
   const damage = mode === "heavy" ? u.heavyDamage : u.damage;
   $("#target-text").textContent =
@@ -442,11 +450,42 @@ function aiStep() {
   }
   if (!doMove(...best)) finishTurn();
 }
+$("#zoomin").onclick = () => board.zoom(0.2);
+$("#zoomout").onclick = () => board.zoom(-0.2);
+$("#fit").onclick = () => board.fit();
+let drag = null,
+  dragged = false;
+field.onpointerdown = (e) => {
+  drag = { x: e.clientX, y: e.clientY };
+  dragged = false;
+  field.setPointerCapture(e.pointerId);
+};
 field.onpointermove = (e) => {
-  if (scene === "battle") hover = board.cell(e.clientX, e.clientY);
+  if (scene !== "battle") return;
+  hover = board.cell(e.clientX, e.clientY);
+  if (drag && board.debugVisualState().camera.zoom > 1) {
+    const dx = e.clientX - drag.x,
+      dy = e.clientY - drag.y;
+    if (dragged || Math.hypot(dx, dy) > 7) {
+      dragged = true;
+      board.pan(dx, dy);
+      drag = { x: e.clientX, y: e.clientY };
+    }
+  }
+};
+field.onpointerup = () => {
+  drag = null;
+};
+field.onpointercancel = () => {
+  drag = null;
+  dragged = true;
 };
 field.onpointerleave = () => (hover = null);
 field.onclick = (e) => {
+  if (dragged) {
+    dragged = false;
+    return;
+  }
   if (
     scene !== "battle" ||
     busy ||
@@ -454,15 +493,20 @@ field.onclick = (e) => {
     Engine.active(battle)?.side !== 0
   )
     return;
+  const pickedId = board.pick(e.clientX, e.clientY);
   const p = board.cell(e.clientX, e.clientY);
-  if (!p) return;
-  const u = battle.units.find((v) => v.hp > 0 && v.x === p.x && v.y === p.y);
-  if (u?.side) {
+  const u =
+    pickedId !== null
+      ? battle.units.find((v) => v.id === pickedId)
+      : p
+        ? battle.units.find((v) => v.hp > 0 && v.x === p.x && v.y === p.y)
+        : null;
+  if (u) {
     targetId = u.id;
     updateTarget();
     return;
   }
-  if (!u) doMove(p.x, p.y);
+  if (p) doMove(p.x, p.y);
 };
 function frame(now) {
   const dt = last ? Math.min(now - last, 80) : 0;

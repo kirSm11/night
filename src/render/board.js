@@ -30,22 +30,102 @@ function polygon(ctx, x, y, inset = 0) {
 }
 export function createBoard(canvas, images) {
   const ctx = canvas.getContext("2d");
-  let frame = { scale: 1, x: 0, y: 0 };
-  function viewport(width, height) {
-    const portrait = width < height;
-    const short = height < 600 && !portrait;
-    if (short) {
-      const scale = Math.min(width / W, (height - 104) / 690);
-      return { scale, x: (width - W * scale) / 2, y: -110 * scale };
+  let frame = { scale: 1, x: 0, y: 0, dpr: 1 };
+  let zoomValue = 1,
+    panX = 0,
+    panY = 0,
+    focus = null,
+    manualPan = false;
+  const facings = new Map();
+  let pickRegions = [],
+    figurePixels = null;
+  function pick(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const px = (clientX - rect.left) * frame.dpr,
+      py = (clientY - rect.top) * frame.dpr;
+    if (!figurePixels) {
+      const sheet = document.createElement("canvas");
+      sheet.width = images.figures.width;
+      sheet.height = images.figures.height;
+      const g = sheet.getContext("2d", { willReadFrequently: true });
+      g.drawImage(images.figures, 0, 0);
+      figurePixels = g.getImageData(0, 0, sheet.width, sheet.height).data;
     }
-    const bottom = portrait ? 210 : short ? 104 : 0;
-    const top = portrait ? 120 : short ? 28 : 0;
-    const space = Math.max(100, height - bottom - top);
-    const scale = Math.min(width / W, space / H);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const cargoHit = ctx.isPointInPath(
+      cargo,
+      (px - frame.x) / frame.scale,
+      (py - frame.y) / frame.scale,
+    );
+    ctx.restore();
+    for (let i = pickRegions.length - 1; i >= 0; i--) {
+      const r = pickRegions[i];
+      if (cargoHit && r.footY < 570) continue;
+      const local = new DOMPoint(px, py).matrixTransform(r.matrix.inverse());
+      const tx = (local.x + r.w / 2) / r.w,
+        ty = (local.y + r.h) / r.h;
+      if (tx < 0 || tx >= 1 || ty < 0 || ty >= 1) continue;
+      const sx = Math.floor(((r.sprite + tx) * images.figures.width) / 5),
+        sy = Math.floor(ty * 710);
+      if (figurePixels[(sy * images.figures.width + sx) * 4 + 3] > 100)
+        return r.id;
+    }
+    return null;
+  }
+  function viewport(width, height) {
+    const short = width > height && height < 540;
+    const bounds = short
+      ? { x: 220, y: 145, w: 1110, h: 665 }
+      : { x: 180, y: 120, w: 1180, h: 695 };
+    const scale = Math.min(width / bounds.w, height / bounds.h) * zoomValue;
+    let x = width / 2 - (bounds.x + bounds.w / 2 - panX) * scale;
+    let y = height / 2 - (bounds.y + bounds.h / 2 - panY) * scale;
+    if (zoomValue > 1 && focus && !manualPan) {
+      const p = point(focus.x + 0.5, focus.y + 0.5);
+      // Zoom follows the selected figure just enough to keep it fully in view.
+      const left = (p.x - 65) * scale + x,
+        right = (p.x + 65) * scale + x;
+      const top = (p.y - 210) * scale + y,
+        bottom = (p.y + 25) * scale + y;
+      if (left < 12) x += 12 - left;
+      else if (right > width - 12) x -= right - width + 12;
+      if (top < 12) y += 12 - top;
+      else if (bottom > height - 12) y -= bottom - height + 12;
+    }
+    return { scale, x, y };
+  }
+  function setZoom(value) {
+    manualPan = false;
+    zoomValue = Math.max(1, Math.min(1.8, Number(value) || 1));
+    return zoomValue;
+  }
+  function zoom(delta) {
+    return setZoom(zoomValue + delta);
+  }
+  function fit() {
+    panX = 0;
+    panY = 0;
+    return setZoom(1);
+  }
+  function pan(dx, dy) {
+    manualPan = true;
+    const scale = frame.scale / frame.dpr || 1;
+    panX += dx / scale;
+    panY += dy / scale;
+  }
+  function debugVisualState() {
     return {
-      scale,
-      x: (width - W * scale) / 2,
-      y: top + (space - H * scale) / 2,
+      facings: [...facings].map(([id, facing]) => ({ id, facing })),
+      floatingLabels: false,
+      camera: {
+        scale: frame.scale / frame.dpr,
+        x: frame.x / frame.dpr,
+        y: frame.y / frame.dpr,
+        width: frame.rect?.width,
+        height: frame.rect?.height,
+        zoom: zoomValue,
+      },
     };
   }
   function resize() {
@@ -106,12 +186,15 @@ export function createBoard(canvas, images) {
       mode = "move",
     } = {},
   ) {
-    resize();
-    ctx.drawImage(images.arena, 0, 0, W, H);
     const active =
       typeof selected === "object"
         ? selected
         : b.units.find((u) => u.id === selected);
+    focus =
+      active || b.units.find((u) => u.hp > 0 && u.id === targetId) || null;
+    resize();
+    pickRegions = [];
+    ctx.drawImage(images.arena, 0, 0, W, H);
     ctx.save();
     const gridMask = new Path2D();
     gridMask.rect(0, 0, W, H);
@@ -188,17 +271,25 @@ export function createBoard(canvas, images) {
         const k = progress - segment;
         const from = route[segment],
           to = route[segment + 1];
-        return point(
-          from[0] + (to[0] - from[0]) * k + 0.5,
-          from[1] + (to[1] - from[1]) * k + 0.5,
-        );
+        const a = point(from[0] + 0.5, from[1] + 0.5),
+          z = point(to[0] + 0.5, to[1] + 0.5);
+        return {
+          ...point(
+            from[0] + (to[0] - from[0]) * k + 0.5,
+            from[1] + (to[1] - from[1]) * k + 0.5,
+          ),
+          moving: true,
+          dx: z.x - a.x,
+          dy: z.y - a.y,
+          step: progress,
+        };
       }
       return point(u.x + 0.5, u.y + 0.5);
     }
     function unit(u) {
       const p = position(u),
         sprite = Number(u.sprite ?? u.id),
-        h = (sprite === 1 || sprite === 3 ? 178 : 166) * (0.9 + u.y * 0.018),
+        h = (sprite === 1 || sprite === 3 ? 200 : 190) * (0.9 + u.y * 0.018),
         w = (h * images.figures.width) / 5 / 710;
       ctx.save();
       ctx.translate(p.x, p.y);
@@ -208,11 +299,45 @@ export function createBoard(canvas, images) {
       ctx.fill();
       const attackId =
         typeof anim?.attacker === "object" ? anim.attacker.id : anim?.attacker;
-      const targetId =
+      const hitTargetId =
         typeof anim?.target === "object" ? anim.target.id : anim?.target;
       const progress = anim?.progress ?? 0;
+      const foe =
+        attackId === u.id
+          ? b.units.find((v) => v.id === hitTargetId)
+          : b.units
+              .filter((v) => v.hp > 0 && v.side !== u.side)
+              .sort(
+                (a, b) =>
+                  (a.x - u.x) ** 2 +
+                  (a.y - u.y) ** 2 -
+                  ((b.x - u.x) ** 2 + (b.y - u.y) ** 2),
+              )[0];
+      const direction = p.moving
+        ? Math.sign(p.dx)
+        : foe
+          ? Math.sign(position(foe).x - p.x)
+          : facings.get(u.id) || 1;
+      const facing = direction || facings.get(u.id) || 1;
+      facings.set(u.id, facing);
+      if (u === active || u.id === targetId) {
+        ctx.save();
+        ctx.strokeStyle = u.id === targetId ? "#ffd2a1" : "#e9d39a";
+        ctx.lineWidth = 2.5;
+        ctx.fillStyle = u.id === targetId ? "#b65c424d" : "#58b1ba4d";
+        ctx.beginPath();
+        ctx.ellipse(0, 2, 34, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (p.moving) {
+        const beat = p.step * Math.PI * 4;
+        ctx.translate(0, -Math.abs(Math.sin(beat)) * 3.5);
+        ctx.rotate(Math.sin(beat) * 0.012);
+      }
       if (attackId === u.id) {
-        const target = b.units.find((v) => v.id === targetId),
+        const target = b.units.find((v) => v.id === hitTargetId),
           tp = target ? position(target) : p;
         const k = Math.sin(progress * Math.PI);
         ctx.translate(
@@ -223,8 +348,18 @@ export function createBoard(canvas, images) {
           sprite === 0 ? -k * 0.025 : Math.sign(tp.x - p.x) * k * 0.055,
         );
       }
-      if (targetId === u.id && progress > 0.4 && progress < 0.85)
+      if (hitTargetId === u.id && progress > 0.4 && progress < 0.85)
         ctx.translate(Math.sin(progress * 65) * (1 - progress) * 8, 0);
+      const nativeFacing = sprite === 4 ? -1 : 1;
+      ctx.scale(facing / nativeFacing, 1);
+      pickRegions.push({
+        id: u.id,
+        sprite,
+        w,
+        h,
+        footY: p.y,
+        matrix: ctx.getTransform(),
+      });
       ctx.drawImage(
         images.figures,
         (sprite * images.figures.width) / 5,
@@ -242,7 +377,6 @@ export function createBoard(canvas, images) {
     const live = b.units
       .filter((u) => u.hp > 0)
       .sort((a, b) => position(a).y - position(b).y);
-    const poses = new Map();
     let occluded = false;
     for (const u of live) {
       if (!occluded && position(u).y > 570) {
@@ -252,7 +386,7 @@ export function createBoard(canvas, images) {
         ctx.restore();
         occluded = true;
       }
-      poses.set(u.id, unit(u));
+      unit(u);
     }
     if (!occluded) {
       ctx.save();
@@ -260,84 +394,9 @@ export function createBoard(canvas, images) {
       ctx.drawImage(images.arena, 0, 0, W, H);
       ctx.restore();
     }
-    const labelBoxes = [];
-    const screenScale = frame.scale / frame.dpr;
-    const labelScale = Math.max(1, 0.6 / screenScale);
-    for (const u of live) {
-      const p = poses.get(u.id);
-      let y = p.y - p.h - 19,
-        x = p.x;
-      const adjacent = live.some(
-        (v) =>
-          v !== u && v.y === u.y && Math.abs(v.x - u.x) === 1 && v.id < u.id,
-      );
-      if (adjacent) y -= 25;
-      if (screenScale < 0.5) {
-        const minY = (85 - frame.y / frame.dpr) / screenScale;
-        if (y < minY) {
-          x += 65 * labelScale;
-          y = minY;
-        }
-        for (
-          let tries = 0;
-          tries < 5 &&
-          labelBoxes.some(
-            (box) =>
-              Math.abs(box.x - x) < 90 * labelScale &&
-              Math.abs(box.y - y) < 53 * labelScale,
-          );
-          tries++
-        )
-          y += 55 * labelScale;
-      }
-      labelBoxes.push({ x, y });
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.scale(labelScale, labelScale);
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.font = "bold 18px Georgia";
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = "#263026";
-      const displayName =
-        screenScale < 0.5 && u.name.length > 6
-          ? u.name.slice(0, 5) + "."
-          : u.name;
-      ctx.strokeText(displayName, 0, -12);
-      ctx.fillStyle = u === active ? "#ffe6ac" : "#f4eedc";
-      ctx.fillText(displayName, 0, -12);
-      for (let i = 0; i < 2; i++) {
-        const py = i * 16,
-          val = i ? u.hp : u.armor,
-          max = i ? u.maxHp : u.maxArmor;
-        ctx.fillStyle = "#26271edb";
-        ctx.fillRect(-43, py, 86, 14);
-        const g = ctx.createLinearGradient(0, py, 0, py + 14);
-        g.addColorStop(0, i ? "#c65e4e" : "#81b5c5");
-        g.addColorStop(1, i ? "#84382f" : "#396b80");
-        ctx.fillStyle = g;
-        ctx.fillRect(
-          -42,
-          py + 1,
-          84 * Math.max(0, Math.min(1, val / (max || 1))),
-          12,
-        );
-        ctx.strokeStyle = "#c8ad77";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(-43, py, 86, 14);
-        ctx.font = "bold 14px Georgia";
-        ctx.strokeStyle = "#162a29";
-        ctx.lineWidth = 3;
-        const text = (i ? "♥ " : "◆ ") + val;
-        ctx.strokeText(text, 0, py + 7);
-        ctx.fillStyle = "#fff4d8";
-        ctx.fillText(text, 0, py + 7);
-      }
-      ctx.restore();
-    }
     for (const e of fx) {
-      const age = e.age > 5 ? e.age / 1000 : e.age,
-        k = Math.max(0, Math.min(1, age / 1.1));
+      const age = e.age / 1000,
+        k = Math.max(0, Math.min(1, age / 0.7));
       if (k >= 1) continue;
       const p = point(e.x + 0.5, e.y + 0.5);
       ctx.save();
@@ -346,9 +405,9 @@ export function createBoard(canvas, images) {
       ctx.font = "bold 30px Georgia";
       ctx.lineWidth = 4;
       ctx.strokeStyle = "#1b2827";
-      ctx.strokeText(e.text, p.x, p.y - 130 - k * 45);
+      ctx.strokeText(e.text, p.x + 52, p.y + 30 - k * 16);
       ctx.fillStyle = e.armor ? "#b8e4ed" : "#ffd2a8";
-      ctx.fillText(e.text, p.x, p.y - 130 - k * 45);
+      ctx.fillText(e.text, p.x + 52, p.y + 30 - k * 16);
       if (k < 0.22) {
         ctx.strokeStyle = "#ffedbb";
         ctx.lineWidth = 3;
@@ -374,5 +433,15 @@ export function createBoard(canvas, images) {
       ctx.restore();
     }
   }
-  return { render, cell, portrait };
+  return {
+    render,
+    cell,
+    portrait,
+    setZoom,
+    zoom,
+    fit,
+    pan,
+    debugVisualState,
+    pick,
+  };
 }
