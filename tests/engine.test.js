@@ -9,6 +9,7 @@ import {
   move,
   attack,
   canAttack,
+  attackPreview,
   defend,
   endTurn,
   blocked,
@@ -154,6 +155,9 @@ test("ordinary shots cost three AP; armor absorbs full blow without health overf
     armor: true,
     cost: 3,
     healthCost: 0,
+    armorDamage: 1,
+    healthDamage: 0,
+    penetration: 0,
   });
   assert.equal(t.hp, 5);
   assert.equal(t.armor, 0);
@@ -165,13 +169,13 @@ test("ordinary shots cost three AP; armor absorbs full blow without health overf
   assert(!attack(b, u.id).ok);
   assert.equal(JSON.stringify(b), before);
 });
-test("both abilities charge their own AP and HP despite intact armor", () => {
-  for (const [id, price, power, apCost] of [
-    [0, 2, 7, 6],
-    [1, 3, 9, 8],
+test("abilities use extra AP without sacrificing health", () => {
+  for (const [turn, power, cost] of [
+    [0, 7, 5],
+    [2, 9, 6],
   ]) {
     const b = createBattle();
-    b.turn = id === 0 ? 0 : 2;
+    b.turn = turn;
     const u = active(b),
       t = b.units[2];
     put(u, 6, 1);
@@ -180,14 +184,14 @@ test("both abilities charge their own AP and HP despite intact armor", () => {
     t.hp = 15;
     const hp = u.hp,
       ap = u.ap;
-    const hit = attack(b, t.id, true);
-    assert(hit.ok);
-    assert.equal(hit.damage, power);
-    assert.equal(hit.healthCost, price);
-    assert.equal(u.hp, hp - price);
+    const result = attack(b, t.id, true);
+    assert(result.ok);
+    assert.equal(result.damage, power);
+    assert.equal(result.healthCost, 0);
+    assert.equal(result.cost, cost);
+    assert.equal(u.ap, ap - cost);
+    assert.equal(u.hp, hp);
     assert.equal(u.armor, 3);
-    assert.equal(hit.cost, apCost);
-    assert.equal(u.ap, ap - apCost);
   }
 });
 test("insufficient AP, dead targets, allies and nonadjacent melee are rejected without mutations", () => {
@@ -236,7 +240,7 @@ test("turns alternate initially and skip dead actors; AP resets and round increm
   assert.equal(active(b).id, 1);
   assert.equal(active(b).ap, 8);
 });
-test("victory, defeat, and suicidal ability damage resolve immediately and prevent further actions", () => {
+test("victory and defeat resolve immediately; abilities cannot kill their user", () => {
   const won = clearShot();
   won.units[2].hp = 0;
   won.units[3].hp = 0;
@@ -259,9 +263,9 @@ test("victory, defeat, and suicidal ability damage resolve immediately and preve
   sacrifice.units[4].armor = 0;
   sacrifice.units[4].hp = 5;
   assert(attack(sacrifice, 4, true).ok);
-  assert.equal(sacrifice.units[0].hp, 0);
+  assert.equal(sacrifice.units[0].hp, 1);
   assert.equal(sacrifice.units[4].hp, 0);
-  assert.equal(active(sacrifice).id, 2);
+  assert.equal(active(sacrifice).id, 0);
 });
 
 test("each fighter uses its own ordinary attack price and movement budget", () => {
@@ -288,4 +292,167 @@ test("each fighter uses its own ordinary attack price and movement budget", () =
     assert.equal(attack(b, target.id).cost, cost);
     assert.equal(u.ap, budget - cost);
   }
+});
+
+test("previews are pure and match actual split damage at every armor breakpoint", () => {
+  const heavyTables = {
+    0: [
+      [0, 7],
+      [1, 6],
+      [3, 4],
+      [5, 2],
+      [5, 2],
+    ],
+    1: [
+      [0, 9],
+      [1, 8],
+      [3, 6],
+      [5, 4],
+      [6, 3],
+    ],
+  };
+  const armorValues = [0, 1, 3, 5, 8];
+  const order = [0, 2, 1, 3, 4];
+  for (const id of order)
+    for (const heavy of [false, true])
+      for (const hp of [1, 5, 15])
+        for (let index = 0; index < armorValues.length; index++) {
+          const b = createBattle();
+          b.turn = order.indexOf(id);
+          const u = active(b),
+            t = b.units[u.side ? 0 : 2];
+          put(u, 6, 1);
+          put(t, 7, 1);
+          t.armor = armorValues[index];
+          t.hp = hp;
+          const before = JSON.stringify(b);
+          const preview = attackPreview(b, t, heavy);
+          assert.equal(
+            JSON.stringify(b),
+            before,
+            "preview must never spend AP or change health",
+          );
+          if (heavy && u.side) {
+            assert(!preview.ok);
+            assert(!attack(b, t.id, true).ok);
+            assert.equal(JSON.stringify(b), before);
+            continue;
+          }
+          const [expectedArmor, uncappedHp] = heavy
+            ? heavyTables[id][index]
+            : t.armor > 0
+              ? [Math.min(t.armor, u.damage), 0]
+              : [0, u.damage];
+          assert.equal(
+            preview.armorDamage,
+            expectedArmor,
+            `${u.name}, armor ${t.armor}, heavy ${heavy}`,
+          );
+          assert.equal(preview.healthDamage, Math.min(hp, uncappedHp));
+          assert.equal(
+            preview.damage,
+            preview.armorDamage + preview.healthDamage,
+          );
+          assert.equal(preview.healthCost, 0);
+          const originalArmor = t.armor,
+            originalHp = t.hp,
+            originalAp = u.ap,
+            actorHp = u.hp;
+          const applied = attack(b, t.id, heavy);
+          assert.deepEqual(applied, preview);
+          assert.equal(t.armor, originalArmor - preview.armorDamage);
+          assert.equal(t.hp, originalHp - preview.healthDamage);
+          assert.equal(u.ap, originalAp - preview.cost);
+          assert.equal(u.hp, actorHp);
+        }
+});
+test("only abilities overflow armor; guarantees are capped at actual remaining health", () => {
+  for (const [turn, targetArmor, armorLoss, hpLoss, penetration] of [
+    [0, 1, 1, 6, 2],
+    [0, 8, 5, 2, 2],
+    [2, 1, 1, 8, 3],
+    [2, 8, 6, 3, 3],
+  ]) {
+    const b = createBattle();
+    b.turn = turn;
+    const u = active(b),
+      t = b.units[2];
+    put(u, 6, 1);
+    put(t, 7, 1);
+    t.armor = targetArmor;
+    t.hp = 15;
+    const p = attackPreview(b, t.id, true);
+    assert.equal(p.armorDamage, armorLoss);
+    assert.equal(p.healthDamage, hpLoss);
+    assert.equal(p.penetration, penetration);
+    t.hp = 1;
+    assert.equal(attackPreview(b, t.id, true).penetration, 1);
+  }
+});
+test("ordinary attacks retain finishing and repositioning advantages", () => {
+  for (const [turn, cost, abilityCost, power] of [
+    [0, 3, 5, 4],
+    [2, 5, 6, 6],
+  ]) {
+    const b = createBattle();
+    b.turn = turn;
+    const u = active(b),
+      t = b.units[2];
+    put(u, 6, 1);
+    put(t, 7, 1);
+    t.armor = 0;
+    t.hp = power;
+    const normal = attackPreview(b, t.id),
+      heavy = attackPreview(b, t.id, true);
+    assert.equal(normal.healthDamage, heavy.healthDamage);
+    assert.equal(normal.cost, cost);
+    assert.equal(heavy.cost, abilityCost);
+    const heavyBattle = structuredClone(b);
+    attack(heavyBattle, t.id, true);
+    assert.equal(remainingMovement(active(heavyBattle)), 0);
+    attack(b, t.id);
+    assert.equal(remainingMovement(u), 1);
+  }
+  const john = createBattle().units[0];
+  assert.equal(Math.floor(john.maxAp / john.attackAp) * john.damage, 8);
+  assert.equal(Math.floor(john.maxAp / john.heavyAp) * john.heavyDamage, 7);
+});
+test("ability kill thresholds distinguish armored and unarmored weak enemies", () => {
+  const cases = [
+    [0, 0, true],
+    [0, 1, true],
+    [0, 3, false],
+    [0, 5, false],
+    [0, 8, false],
+    [2, 0, true],
+    [2, 1, true],
+    [2, 3, true],
+    [2, 5, false],
+    [2, 8, false],
+  ];
+  for (const [turn, armor, killed] of cases) {
+    const b = createBattle();
+    b.turn = turn;
+    const u = active(b),
+      t = b.units[2];
+    put(u, 6, 1);
+    put(t, 7, 1);
+    t.armor = armor;
+    t.hp = 5;
+    attack(b, t.id, true);
+    assert.equal(t.hp === 0, killed, `turn ${turn}, armor ${armor}`);
+  }
+});
+test("invalid previews and attacks are identical, do not consume AP, and cannot revive terminal combat", () => {
+  const b = createBattle();
+  const before = JSON.stringify(b);
+  assert.deepEqual(attackPreview(b, 1, true), attack(b, 1, true));
+  assert.equal(JSON.stringify(b), before);
+  b.units[0].ap = 4;
+  assert.match(attackPreview(b, 2, true).reason, /ОД/);
+  b.status = "lost";
+  const lost = JSON.stringify(b);
+  assert(!attackPreview(b, 2).ok);
+  assert(!attack(b, 2, true).ok);
+  assert.equal(JSON.stringify(b), lost);
 });
