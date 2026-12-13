@@ -102,7 +102,13 @@ canvas {
 }
 /* The whole viewport is the field. Only the two corner cards receive input. */
 #battle-scene {
-  --queue-left: max(8px, env(safe-area-inset-left));
+  --device-safe-left: env(safe-area-inset-left, 0px);
+  --device-safe-right: env(safe-area-inset-right, 0px);
+  --device-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --corner-left: max(10px, var(--device-safe-left));
+  --corner-right: max(10px, var(--device-safe-right));
+  --corner-bottom: max(8px, var(--device-safe-bottom));
+  --queue-left: max(8px, var(--device-safe-left));
   background: #1e2421;
 }
 #arena-stage {
@@ -195,8 +201,10 @@ canvas {
     0 2px 6px #15110b65;
 }
 .hero-panel {
-  width: clamp(138px, 18vw, 168px);
-  padding: 4px 5px 4px 7px;
+  /* Only the wood frame bleeds into the corners; never its contents. */
+  --hero-width: clamp(138px, 18vw, 168px);
+  width: calc(var(--hero-width) + var(--corner-left) - 7px);
+  padding: 4px 5px var(--corner-bottom) var(--corner-left);
   border-left: 0;
   border-bottom: 0;
   border-radius: 0 4px 0 0;
@@ -292,7 +300,7 @@ canvas {
 }
 .action-panel {
   position: relative;
-  padding: 4px 4px 3px 4px;
+  padding: 4px var(--corner-right) var(--corner-bottom) 4px;
   border-right: 0;
   border-bottom: 0;
   border-radius: 4px 0 0 0;
@@ -333,10 +341,10 @@ canvas {
 }
 #target {
   position: absolute;
-  right: 0;
+  right: var(--corner-right);
   bottom: calc(100% + 4px);
   width: max-content;
-  max-width: 100%;
+  max-width: calc(100% - var(--corner-right));
   min-width: min(155px, 100%);
   border: 1px solid #907a51;
   border-radius: 3px;
@@ -446,7 +454,7 @@ canvas {
     width: 21px;
   }
   .hero-panel {
-    width: 136px;
+    --hero-width: 136px;
   }
   .context {
     font-size: 9px;
@@ -470,7 +478,7 @@ canvas {
 }
 @media (max-width: 520px) {
   #battle-scene {
-    --queue-left: max(5px, env(safe-area-inset-left));
+    --queue-left: max(5px, var(--device-safe-left));
   }
   #actions {
     grid-auto-flow: row;

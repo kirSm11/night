@@ -323,7 +323,7 @@ for (const viewport of [
     expect(rects.hero.bottom).toBe(viewport.height);
     expect(rects.actionPanel.right).toBe(viewport.width);
     expect(rects.actionPanel.bottom).toBe(viewport.height);
-    expect(rects.hero.width).toBeLessThanOrEqual(168);
+    expect(rects.hero.width).toBeLessThanOrEqual(171);
     expect(rects.hero.height).toBeLessThan(104);
     expect(rects.hero.right).toBeLessThan(viewport.width / 2);
     expect(rects.actionPanel.x).toBeGreaterThan(viewport.width / 2);
@@ -467,4 +467,38 @@ test("holding a fighter highlights their badge and cannot select or attack", asy
     .toBeNull();
   expect(await page.evaluate(() => window.nightTest.state.targetId)).toBeNull();
   await expect(page.locator("#ap")).toHaveText("ОД 8/8");
+});
+
+test("rounded screen keeps HUD content inside safe area while both frames stay at the corners", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await loaded(page);
+  await storyToBattle(page);
+  const corners = await page.evaluate(() => {
+    const scene = document.querySelector("#battle-scene");
+    scene.style.setProperty("--device-safe-left", "47px");
+    scene.style.setProperty("--device-safe-right", "47px");
+    scene.style.setProperty("--device-safe-bottom", "21px");
+    const box = (sel) => {
+      const { left, right, bottom } = document
+        .querySelector(sel)
+        .getBoundingClientRect();
+      return { left, right, bottom };
+    };
+    return {
+      hero: box(".hero-panel"),
+      controls: box(".action-panel"),
+      portrait: box("#face"),
+      hint: box("#notice"),
+      actions: box("#actions"),
+    };
+  });
+  expect(corners.hero).toMatchObject({ left: 0, bottom: 390 });
+  expect(corners.controls).toMatchObject({ right: 844, bottom: 390 });
+  expect(corners.portrait.left).toBeGreaterThanOrEqual(47);
+  expect(corners.hint.left).toBeGreaterThanOrEqual(47);
+  expect(corners.hint.bottom).toBeLessThanOrEqual(369);
+  expect(corners.actions.right).toBeLessThanOrEqual(797);
+  expect(corners.actions.bottom).toBeLessThanOrEqual(369);
 });
