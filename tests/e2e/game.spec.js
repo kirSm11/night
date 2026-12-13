@@ -29,16 +29,27 @@ async function idle(page, id) {
 }
 async function tapCell(page, x, y) {
   const point = await page.evaluate(
-    ({ x, y }) => {
+    async ({ x, y }) => {
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      const occupant = window.nightTest.battle.units.find(
+        (u) => u.hp > 0 && u.x === x && u.y === y,
+      );
       const field = document.querySelector("#field"),
         box = field.getBoundingClientRect(),
         points = [];
       for (let sy = Math.ceil(box.top) + 2; sy < box.bottom; sy += 4)
         for (let sx = Math.ceil(box.left) + 2; sx < box.right; sx += 4) {
           const cell = window.nightTest.board.cell(sx, sy);
+          const pickedId =
+            cell?.x === x && cell.y === y
+              ? window.nightTest.board.pick(sx, sy)
+              : null;
           if (
             cell?.x === x &&
             cell.y === y &&
+            (pickedId === null || pickedId === occupant?.id) &&
             document.elementFromPoint(sx, sy) === field
           )
             points.push([sx, sy]);
@@ -130,7 +141,7 @@ test("new artwork, three scenes and complete combat mechanics", async ({
   ).toEqual([0, 8, 3, 1]);
   await expect(page.locator('[data-action="heavy"]')).toBeDisabled();
   await page.locator('[data-action="abilities"]').tap();
-  await tapCell(page, 6, 0);
+  await tapCell(page, 6, 2);
   await idle(page, 1);
   expect(await page.evaluate(() => window.nightTest.battle.units[0].ap)).toBe(
     0,
@@ -190,3 +201,112 @@ test("actual shots win the battle and replay restores all units", async ({
   );
   expect(errors).toEqual([]);
 });
+
+for (const viewport of [
+  { width: 1280, height: 590, minimumField: 0.7 },
+  { width: 844, height: 390, minimumField: 0.65 },
+  { width: 390, height: 844, minimumField: 0.5 },
+]) {
+  test(`field and interface stay separate at ${viewport.width}×${viewport.height}`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({
+      width: viewport.width,
+      height: viewport.height,
+    });
+    await loaded(page);
+    await storyToBattle(page);
+    const rects = await page.evaluate(() => {
+      const rect = (selector) => {
+        const r = document.querySelector(selector).getBoundingClientRect();
+        return {
+          x: r.x,
+          y: r.y,
+          right: r.right,
+          bottom: r.bottom,
+          width: r.width,
+          height: r.height,
+        };
+      };
+      return {
+        top: rect("#topbar"),
+        arena: rect("#arena-stage"),
+        field: rect("#field"),
+        hud: rect("#hud"),
+        queue: rect("#queue"),
+        actions: rect("#actions"),
+      };
+    });
+    const overlaps = (a, b) =>
+      Math.min(a.right, b.right) - Math.max(a.x, b.x) > 1 &&
+      Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y) > 1;
+    expect(overlaps(rects.top, rects.arena)).toBe(false);
+    expect(overlaps(rects.arena, rects.hud)).toBe(false);
+    expect(overlaps(rects.top, rects.hud)).toBe(false);
+    expect(overlaps(rects.queue, rects.field)).toBe(false);
+    expect(rects.field.height).toBeGreaterThanOrEqual(
+      viewport.height * viewport.minimumField,
+    );
+    expect(rects.field.width).toBeGreaterThanOrEqual(viewport.width - 2);
+    for (const rect of [
+      rects.top,
+      rects.arena,
+      rects.field,
+      rects.hud,
+      rects.queue,
+      rects.actions,
+    ]) {
+      expect(rect.x).toBeGreaterThanOrEqual(-1);
+      expect(rect.y).toBeGreaterThanOrEqual(-1);
+      expect(rect.right).toBeLessThanOrEqual(viewport.width + 1);
+      expect(rect.bottom).toBeLessThanOrEqual(viewport.height + 1);
+    }
+    expect(rects.queue.y).toBeGreaterThanOrEqual(rects.top.y - 1);
+    expect(rects.queue.bottom).toBeLessThanOrEqual(rects.top.bottom + 1);
+    // Real canvas draw calls confirm crowded fighters have no name or stat badges.
+    const visual = await page.evaluate(async () => {
+      const api = window.nightTest;
+      [
+        [6, 1],
+        [6, 2],
+        [7, 1],
+        [7, 2],
+        [8, 1],
+      ].forEach(([x, y], i) => Object.assign(api.battle.units[i], { x, y }));
+      const ctx = document.querySelector("#field").getContext("2d");
+      const original = ctx.fillText;
+      const labels = [];
+      ctx.fillText = function (text, ...args) {
+        labels.push(String(text));
+        return original.call(this, text, ...args);
+      };
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      ctx.fillText = original;
+      return { labels, state: api.board.debugVisualState() };
+    });
+    expect(visual.labels.filter((text) => /[А-Яа-яЁё♥◆]/.test(text))).toEqual(
+      [],
+    );
+    expect(visual.state.floatingLabels).toBe(false);
+    for (const facing of visual.state.facings)
+      expect(facing.facing).toBe(facing.id <= 1 ? 1 : -1);
+    await page.screenshot({
+      path: testInfo.outputPath(`clear-field-${viewport.width}.png`),
+    });
+    // Facing changes with positions, including the cap sprite originally drawn facing left.
+    const crossed = await page.evaluate(async () => {
+      const api = window.nightTest;
+      Object.assign(api.battle.units[0], { x: 8, y: 1 });
+      Object.assign(api.battle.units[2], { x: 6, y: 1 });
+      Object.assign(api.battle.units[4], { x: 8, y: 4 });
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      return api.board.debugVisualState().facings;
+    });
+    expect(crossed.find((u) => u.id === 0).facing).toBe(-1);
+    expect(crossed.find((u) => u.id === 2).facing).toBe(1);
+  });
+}

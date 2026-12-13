@@ -19,20 +19,24 @@
         </div>
       </section>
       <section id="battle-scene" hidden aria-label="Бой на причале">
-        <canvas
-          id="field"
-          aria-label="Тактическое поле: нажмите на клетку для движения или на врага для атаки"
-        ></canvas>
-        <div id="queue" aria-label="Очередь ходов"></div>
-        <div class="top-tools">
-          <button id="restart-story" aria-label="Начать историю заново">
-            ↶</button
-          ><button id="help" aria-label="Правила боя">?</button>
-        </div>
-        <div id="turn-message" role="status"></div>
-        <div id="target" hidden>
-          <span id="target-text"></span><button id="confirm">Атаковать</button
-          ><button id="cancel" aria-label="Отменить атаку">×</button>
+        <header id="topbar">
+          <div id="queue" aria-label="Очередь ходов"></div>
+          <div id="turn-message" role="status"></div>
+          <div class="top-tools">
+            <button id="zoomout" aria-label="Уменьшить поле">−</button>
+            <button id="zoomin" aria-label="Приблизить поле">+</button>
+            <button id="fit" aria-label="Показать всё поле">⛶</button>
+            <button id="restart-story" aria-label="Начать историю заново">
+              ↶
+            </button>
+            <button id="help" aria-label="Правила боя">?</button>
+          </div>
+        </header>
+        <div id="arena-stage">
+          <canvas
+            id="field"
+            aria-label="Тактическое поле: выберите бойца для просмотра параметров, клетку для движения"
+          ></canvas>
         </div>
         <div id="hud">
           <div class="hero">
@@ -51,6 +55,13 @@
             <div id="ap"></div>
             <p id="action-help"></p>
             <small id="notice" aria-live="polite"></small>
+            <div id="target" hidden>
+              <span id="target-text"></span>
+              <div>
+                <button id="confirm">Атаковать</button
+                ><button id="cancel" aria-label="Отменить выбор">×</button>
+              </div>
+            </div>
           </div>
         </div>
         <div id="result" hidden>
@@ -67,8 +78,11 @@
       <dialog id="rules">
         <h2>Бой на причале</h2>
         <p>
-          Клетка пути стоит 1 ОД. Нажмите на подсвеченную клетку, чтобы подойти,
-          или на врага, чтобы выбрать цель атаки.
+          Кнопки + и − приближают поле. Кнопка ⛶ возвращает общий план. При
+          увеличении перетаскивайте карту. Выберите бойца, чтобы увидеть его
+          броню и здоровье в нижней панели. Клетка пути стоит 1 ОД. Нажмите на
+          подсвеченную клетку, чтобы подойти, или на врага, чтобы выбрать цель
+          атаки.
         </p>
         <p>
           Обычная атака: 2 ОД. Способность: 5 ОД. У Джона меткий выстрел наносит
