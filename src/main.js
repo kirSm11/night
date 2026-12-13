@@ -1,7 +1,6 @@
 import "./style.css";
 import * as Engine from "./game/engine.js";
 import { createBoard } from "./render/board.js";
-import { johnClips } from "./render/john-frames.js";
 
 const $ = (s) => document.querySelector(s);
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -140,9 +139,11 @@ function update(notice = "") {
   board.portrait($("#face"), u.sprite);
   const selectedAttack = player && (mode === "normal" || mode === "heavy");
   const heavyPreview = mode === "heavy";
+  const normalCost = Engine.attackCost(u);
+  const heavyCost = Engine.attackCost(u, true);
   $(".context").hidden = !selectedAttack || battle.status !== "playing";
   $("#action-help").textContent = selectedAttack
-    ? `${heavyPreview ? u.heavyDamage : u.damage} урона · ${heavyPreview ? 5 : 2} ОД`
+    ? `${heavyPreview ? u.heavyDamage : u.damage} урона · ${heavyPreview ? heavyCost : normalCost} ОД`
     : "";
   $("#notice").textContent =
     notice ||
@@ -163,8 +164,10 @@ function update(notice = "") {
         "heavy",
         u.sprite === 0 ? "Прицельный выстрел" : "Мощный удар",
         u.sprite === 0 ? 1 : 2,
-        "5 ОД · −" + (u.sprite === 0 ? 2 : 3) + " ♥",
-        locked || u.ap < 5,
+        heavyCost === null
+          ? ""
+          : `${heavyCost} ОД · −${u.sprite === 0 ? 2 : 3} ♥`,
+        locked || u.ap < heavyCost,
       ),
       actionButton("abilities", "Назад", 4, "", locked),
     );
@@ -174,10 +177,16 @@ function update(notice = "") {
         "normal",
         u.sprite === 0 ? "Выстрел" : "Удар",
         u.sprite === 0 ? 1 : 0,
-        "2 ОД",
-        locked || u.ap < 2,
+        `${normalCost} ОД`,
+        locked || u.ap < normalCost,
       ),
-      actionButton("abilities", "Способности", 2, "5 ОД", locked || u.ap < 5),
+      actionButton(
+        "abilities",
+        "Способности",
+        2,
+        heavyCost === null ? "" : `${heavyCost} ОД`,
+        locked || u.ap < heavyCost,
+      ),
       actionButton(
         "defense",
         "Оборона",
@@ -304,63 +313,49 @@ function doAttack(id, heavy = false) {
   busy = true;
   targetId = null;
   const localToken = token;
-  const shotName = heavy ? "aimed" : "normal";
-  const johnShot =
-    !reduced && u.sprite === 0 && images[shotName] ? shotName : null;
-  const johnHit = !reduced && t.sprite === 0 && Boolean(images.hit);
-  const clip = johnShot ? johnClips[johnShot] : null;
-  const impact = reduced ? 10 : (clip?.impact ?? 270);
-  const duration = reduced ? 30 : (clip?.duration ?? 650);
-  const endTime = reduced
-    ? 40
-    : Math.max(
-        duration + 70,
-        johnHit ? impact + johnClips.hit.duration + 35 : 0,
-      );
   anim = {
     attacker: u.id,
     target: t.id,
     progress: 0,
     heavy,
     start: performance.now(),
-    duration,
-    elapsed: 0,
-    impactStart: null,
-    hitElapsed: null,
-    johnShot,
-    johnHit,
+    duration: reduced ? 30 : 650,
   };
   update();
-  setTimeout(() => {
-    if (localToken !== token) return;
-    const result = Engine.attack(battle, id, heavy);
-    if (result.ok) {
-      if (johnHit) anim.impactStart = performance.now();
-      fx.push({
-        x: t.x,
-        y: t.y,
-        text: `−${result.damage}`,
-        age: 0,
-        armor: result.armor,
-        johnHit,
-      });
-      if (heavy)
+  setTimeout(
+    () => {
+      if (localToken !== token) return;
+      const result = Engine.attack(battle, id, heavy);
+      if (result.ok) {
         fx.push({
-          x: u.x,
-          y: u.y,
-          text: `−${result.healthCost} ♥`,
+          x: t.x,
+          y: t.y,
+          text: `−${result.damage}`,
           age: 0,
-          armor: false,
+          armor: result.armor,
         });
-    }
-  }, impact);
-  setTimeout(() => {
-    if (localToken !== token) return;
-    anim = null;
-    busy = false;
-    if (u.hp <= 0 && battle.status === "playing") finishTurn();
-    else afterAction();
-  }, endTime);
+        if (heavy)
+          fx.push({
+            x: u.x,
+            y: u.y,
+            text: `−${result.healthCost} ♥`,
+            age: 0,
+            armor: false,
+          });
+      }
+    },
+    reduced ? 10 : 270,
+  );
+  setTimeout(
+    () => {
+      if (localToken !== token) return;
+      anim = null;
+      busy = false;
+      if (u.hp <= 0 && battle.status === "playing") finishTurn();
+      else afterAction();
+    },
+    reduced ? 40 : 720,
+  );
 }
 function doMove(x, y) {
   const u = Engine.active(battle),
@@ -559,12 +554,7 @@ function frame(now) {
     if ($("#prose").textContent !== text) $("#prose").textContent = text;
     if (storyTime > full.length * 25 + 6500) nextPage();
   } else if (battle) {
-    if (anim) {
-      anim.elapsed = Math.max(0, now - anim.start);
-      anim.progress = Math.min(1, anim.elapsed / anim.duration);
-      if (anim.impactStart !== null && anim.impactStart !== undefined)
-        anim.hitElapsed = Math.max(0, now - anim.impactStart);
-    }
+    if (anim) anim.progress = Math.min(1, (now - anim.start) / anim.duration);
     fx.forEach((v) => (v.age += dt));
     fx = fx.filter((v) => v.age < 1200);
     const u = Engine.active(battle);
@@ -588,27 +578,16 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 Promise.all(
-  [
-    ...["arena", "story", "figures", "icons"].map((name) => [
-      name,
-      `${name}.png`,
-      false,
-    ]),
-    ...Object.entries(johnClips).map(([name, clip]) => [
-      name,
-      clip.asset,
-      true,
-    ]),
-  ].map(
-    ([name, file, optional]) =>
+  ["arena", "story", "figures", "icons"].map(
+    (name) =>
       new Promise((resolve, reject) => {
         const image = new Image();
         image.onload = () => {
           images[name] = image;
           resolve();
         };
-        image.onerror = () => (optional ? resolve() : reject(new Error(name)));
-        image.src = `${import.meta.env.BASE_URL}assets/${file}`;
+        image.onerror = () => reject(new Error(name));
+        image.src = `${import.meta.env.BASE_URL}assets/${name}.png`;
       }),
   ),
 )

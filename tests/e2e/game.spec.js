@@ -161,11 +161,11 @@ test("new artwork, three scenes and complete combat mechanics", async ({
       window.nightTest.battle.units.map((u) => [u.hp, u.armor, u.ap]),
     ),
   ).toEqual([
-    [10, 3, 8],
-    [18, 3, 6],
-    [5, 5, 8],
-    [15, 8, 5],
-    [5, 5, 8],
+    [10, 3, 7],
+    [18, 3, 8],
+    [5, 5, 10],
+    [15, 8, 10],
+    [5, 5, 10],
   ]);
   await page.evaluate(() => {
     const u = window.nightTest.battle.units,
@@ -188,28 +188,9 @@ test("new artwork, three scenes and complete combat mechanics", async ({
       window.nightTest.battle.units[2].hp,
       window.nightTest.battle.units[0].ap,
     ]),
-  ).toEqual([0, 5, 6]);
+  ).toEqual([0, 5, 4]);
   await expect(page.locator('[data-action="defense"]')).toBeDisabled();
-  await page.locator('[data-action="abilities"]').tap();
-  await expect(page.locator('[data-action="normal"]')).toHaveCount(0);
-  await expect(page.locator('[data-action="heavy"]')).toBeVisible();
-  await page.locator('[data-action="heavy"]').tap();
-  await tapCell(page, 7, 1);
-  await page.locator("#confirm").tap();
-  await idle(page, 0);
-  await expectQueueStats(page);
-  expect(
-    await page.evaluate(() => [
-      window.nightTest.battle.units[2].hp,
-      window.nightTest.battle.units[0].hp,
-      window.nightTest.battle.units[0].armor,
-      window.nightTest.battle.units[0].ap,
-    ]),
-  ).toEqual([0, 8, 3, 1]);
-  await expect(page.locator('[data-action="heavy"]')).toBeDisabled();
-  await page.locator('[data-action="abilities"]').tap();
-  await tapCell(page, 6, 2);
-  await expect(page.locator("#notice")).toHaveText("Клетка недоступна");
+  await expect(page.locator('[data-action="abilities"]')).toBeDisabled();
   await page.locator('[data-action="wait"]').tap();
   await idle(page, 1);
   expect(await page.evaluate(() => window.nightTest.battle.units[0].ap)).toBe(
@@ -225,7 +206,7 @@ test("new artwork, three scenes and complete combat mechanics", async ({
   await idle(page, 0);
   await expectQueueStats(page);
   expect(await page.evaluate(() => window.nightTest.battle.round)).toBe(2);
-  await expect(page.locator("#ap")).toHaveText("ОД 8/8");
+  await expect(page.locator("#ap")).toHaveText("ОД 7/7");
   await page.screenshot({ path: testInfo.outputPath("new-combat.png") });
   expect(errors).toEqual([]);
 });
@@ -248,11 +229,11 @@ test("actual shots win the battle and replay restores all units", async ({
       enemy.armor = 0;
       enemy.hp = 4;
     }
+    u[4].hp = 0;
   });
   for (const [x, y] of [
     [7, 0],
     [7, 1],
-    [8, 1],
   ]) {
     await tapCell(page, x, y);
     await expect(page.locator("#confirm")).toBeVisible();
@@ -466,7 +447,7 @@ test("holding a fighter highlights their badge and cannot select or attack", asy
     .poll(() => page.evaluate(() => window.nightTest.state.heldId))
     .toBeNull();
   expect(await page.evaluate(() => window.nightTest.state.targetId)).toBeNull();
-  await expect(page.locator("#ap")).toHaveText("ОД 8/8");
+  await expect(page.locator("#ap")).toHaveText("ОД 7/7");
 });
 
 test("attack details appear only for a chosen attack and show real prices", async ({
@@ -477,14 +458,14 @@ test("attack details appear only for a chosen attack and show real prices", asyn
   await expect(page.locator(".context")).toBeHidden();
   await expect(page.locator(".action.chosen")).toHaveCount(0);
   await page.locator('[data-action="normal"]').tap();
-  await expect(page.locator("#action-help")).toHaveText("4 урона · 2 ОД");
+  await expect(page.locator("#action-help")).toHaveText("4 урона · 3 ОД");
   await expect(page.locator("#notice")).toHaveText("До 5 клеток");
   await page.locator('[data-action="normal"]').tap();
   await expect(page.locator(".context")).toBeHidden();
   await page.locator('[data-action="abilities"]').tap();
   await expect(page.locator(".context")).toBeHidden();
   await page.locator('[data-action="heavy"]').tap();
-  await expect(page.locator("#action-help")).toHaveText("7 урона · 5 ОД");
+  await expect(page.locator("#action-help")).toHaveText("7 урона · 6 ОД");
   await expect(page.locator("#notice")).toHaveText(
     "До 5 клеток · −2 своего HP",
   );
@@ -527,171 +508,47 @@ test("rounded screen keeps HUD content inside safe area while both frames stay a
   expect(corners.actions.bottom).toBeLessThanOrEqual(369);
 });
 
-test("John's clips change poses, sync damage and play the reaction even on a lethal hit", async ({
+test("fresh turn allows John's aimed shot and shows the brawler's own prices without loading the removed clips", async ({
   page,
 }) => {
-  await page.emulateMedia({ reducedMotion: "no-preference" });
   await loaded(page);
+  await storyToBattle(page);
   await page.evaluate(() => {
-    const n = window.nightTest;
-    n.startBattle();
-    Object.assign(n.battle.units[0], { x: 6, y: 1 });
-    Object.assign(n.battle.units[1], { x: 0, y: 0 });
-    Object.assign(n.battle.units[2], { x: 7, y: 1, armor: 9 });
+    const u = window.nightTest.battle.units;
+    Object.assign(u[0], { x: 6, y: 1 });
+    Object.assign(u[2], { x: 7, y: 1, armor: 0 });
   });
-  await page
-    .locator("#battle-scene")
-    .evaluate((el) => el.classList.remove("entering"));
-  await idle(page, 0);
-  for (const [clip, ap, armor] of [
-    ["normal", 6, 5],
-    ["aimed", 1, 0],
-  ]) {
-    if (clip === "aimed") {
-      await page.locator('[data-action="abilities"]').tap();
-      await page.locator('[data-action="heavy"]').tap();
-    }
-    await tapCell(page, 7, 1);
-    await expect(page.locator("#confirm")).toBeEnabled();
-    await page.locator("#confirm").tap();
-    await page.waitForFunction(
-      (clip) =>
-        window.nightTest.board.debugVisualState().johnPose?.name === clip,
-      clip,
-    );
-    expect(await page.evaluate(() => window.nightTest.battle.units[0].ap)).toBe(
-      clip === "normal" ? 8 : 6,
-    );
-    await idle(page, 0);
-    expect(
-      await page.evaluate(() => [
-        window.nightTest.battle.units[0].ap,
-        window.nightTest.battle.units[2].armor,
-        window.nightTest.board.debugVisualState().johnPose,
-      ]),
-    ).toEqual([ap, armor, null]);
-  }
   await page.locator('[data-action="abilities"]').tap();
-  await page.evaluate(() => {
-    Object.assign(window.nightTest.battle.units[0], { hp: 1, armor: 0 });
-  });
-  await page.locator('[data-action="wait"]').tap();
-  await page.waitForFunction(() => {
-    const n = window.nightTest;
-    return (
-      n.battle.units[0].hp === 0 &&
-      n.board.debugVisualState().johnPose?.name === "hit"
-    );
-  });
-  await page.waitForFunction(
-    () => window.nightTest.board.debugVisualState().johnPose === null,
+  await expect(page.locator('[data-action="heavy"] small')).toHaveText(
+    "6 ОД · −2 ♥",
   );
-});
-
-test("both flashes emit the trace from the painted muzzle in either direction", async ({
-  page,
-}, testInfo) => {
-  await page.setViewportSize({ width: 844, height: 390 });
-  await loaded(page);
-  await page.evaluate(() => window.nightTest.startBattle());
-  await page
-    .locator("#battle-scene")
-    .evaluate((el) => el.classList.remove("entering"));
+  await page.locator('[data-action="heavy"]').tap();
+  await tapCell(page, 7, 1);
+  await page.locator("#confirm").tap();
   await idle(page, 0);
-  for (const [johnShot, slot, impact, muzzleX, muzzleY] of [
-    ["normal", 1, 500, 130, 51],
-    ["aimed", 14, 1267, 131, 55],
-  ]) {
-    for (const facing of [-1, 1]) {
-      const result = await page.evaluate(
-        ({ johnShot, slot, impact, facing, muzzleX, muzzleY }) => {
-          const n = window.nightTest;
-          const canvas = document.querySelector("#field");
-          const ctx = canvas.getContext("2d");
-          const battle = structuredClone(n.battle);
-          const actor = battle.units[0];
-          const target = battle.units[2];
-          Object.assign(actor, { x: 4, y: 1 });
-          Object.assign(target, { x: 4 + facing * 3, y: 1 });
-          for (const other of battle.units)
-            if (other !== actor && other !== target) other.hp = 0;
-          let expected, start, end, trace;
-          const original = {
-            drawImage: ctx.drawImage,
-            moveTo: ctx.moveTo,
-            lineTo: ctx.lineTo,
-            stroke: ctx.stroke,
-          };
-          ctx.drawImage = function (image, ...args) {
-            const [sx, sy, sw, sh, dx, dy, dw, dh] = args;
-            const cols = johnShot === "normal" ? 3 : 5;
-            if (
-              sw === 260 &&
-              sh === 252 &&
-              sx / 260 + (sy / 252) * cols === slot
-            ) {
-              expected = this.getTransform().transformPoint({
-                x: dx + (muzzleX * dw) / sw,
-                y: dy + (muzzleY * dh) / sh,
-              });
-            }
-            return original.drawImage.call(this, image, ...args);
-          };
-          ctx.moveTo = function (x, y) {
-            start = this.getTransform().transformPoint({ x, y });
-            return original.moveTo.call(this, x, y);
-          };
-          ctx.lineTo = function (x, y) {
-            end = this.getTransform().transformPoint({ x, y });
-            return original.lineTo.call(this, x, y);
-          };
-          ctx.stroke = function (...args) {
-            if (this.strokeStyle === "#fff0bb") trace = { start, end };
-            return original.stroke.apply(this, args);
-          };
-          function render(elapsed) {
-            trace = null;
-            n.board.render(battle, {
-              selected: actor,
-              anim: {
-                attacker: actor.id,
-                target: target.id,
-                johnShot,
-                elapsed,
-              },
-            });
-            return trace;
-          }
-          try {
-            const before = render(impact - 1);
-            const after = render(impact + 120);
-            const shot = render(impact + 15);
-            return {
-              before: Boolean(before),
-              after: Boolean(after),
-              error:
-                shot &&
-                Math.hypot(
-                  shot.start.x - expected.x,
-                  shot.start.y - expected.y,
-                ),
-              direction: shot && Math.sign(shot.end.x - shot.start.x),
-              image: canvas.toDataURL("image/png").split(",")[1],
-            };
-          } finally {
-            Object.assign(ctx, original);
-          }
-        },
-        { johnShot, slot, impact, facing, muzzleX, muzzleY },
-      );
-      expect(result.before).toBe(false);
-      expect(result.after).toBe(false);
-      expect(result.direction).toBe(facing);
-      expect(result.error).toBeLessThan(0.01);
-      await testInfo.attach(`${johnShot}-${facing}`, {
-        body: Buffer.from(result.image, "base64"),
-        contentType: "image/png",
-      });
-    }
-  }
+  expect(
+    await page.evaluate(() =>
+      window.nightTest.battle.units.map((u) => [u.hp, u.ap]).slice(0, 3),
+    ),
+  ).toEqual([
+    [8, 1],
+    [18, 8],
+    [0, 10],
+  ]);
+  await page.locator('[data-action="abilities"]').tap();
+  await page.locator('[data-action="wait"]').tap();
+  await idle(page, 1);
+  await expect(page.locator("#ap")).toHaveText("ОД 8/8");
+  await expect(page.locator('[data-action="normal"] small')).toHaveText("5 ОД");
+  await page.locator('[data-action="abilities"]').tap();
+  await expect(page.locator('[data-action="heavy"] small')).toHaveText(
+    "8 ОД · −3 ♥",
+  );
+  expect(
+    await page.evaluate(() =>
+      performance
+        .getEntriesByType("resource")
+        .some(({ name }) => /john-(normal|aimed|hit)\.webp/.test(name)),
+    ),
+  ).toBe(false);
 });

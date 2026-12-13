@@ -22,15 +22,29 @@ export function blocked(x, y) {
 
 export function createBattle() {
   const specs = [
-    [0, "Джон", 0, 1, 5, 10, 3, 8, 4, 7, 5],
-    [1, "Толстяк", 0, 2, 2, 18, 3, 6, 6, 9, 1],
-    [2, "Налётчик", 1, 6, 1, 5, 5, 8, 3, 3, 1],
-    [3, "Громила", 1, 7, 3, 15, 8, 5, 6, 6, 1],
-    [4, "Налётчик", 1, 7, 5, 5, 5, 8, 3, 3, 1],
+    [0, "Джон", 0, 1, 5, 10, 3, 7, 4, 7, 5, 3, 6],
+    [1, "Толстяк", 0, 2, 2, 18, 3, 8, 6, 9, 1, 5, 8],
+    [2, "Налётчик", 1, 6, 1, 5, 5, 10, 3, 3, 1, 4, null],
+    [3, "Громила", 1, 7, 3, 15, 8, 10, 6, 6, 1, 6, null],
+    [4, "Налётчик", 1, 7, 5, 5, 5, 10, 3, 3, 1, 4, null],
   ];
   return {
     units: specs.map(
-      ([id, name, side, x, y, hp, armor, ap, damage, heavyDamage, range]) => ({
+      ([
+        id,
+        name,
+        side,
+        x,
+        y,
+        hp,
+        armor,
+        ap,
+        damage,
+        heavyDamage,
+        range,
+        attackAp,
+        heavyAp,
+      ]) => ({
         id,
         name,
         side,
@@ -46,6 +60,8 @@ export function createBattle() {
         stepsMoved: 0,
         damage,
         heavyDamage,
+        attackAp,
+        heavyAp,
         range,
         sprite: id,
       }),
@@ -140,15 +156,20 @@ function crosses(a, t, x, y) {
   return far - near > 1e-9;
 }
 
+export function attackCost(u, heavy = false) {
+  return heavy ? u.heavyAp : u.attackAp;
+}
+
 export function canAttack(b, targetId, heavy = false) {
   const u = active(b),
     target = b.units.find((t) => t.id === targetId);
   if (!u) return { ok: false, reason: "Бой завершён" };
   if (!target || target.hp <= 0 || target.side === u.side)
     return { ok: false, reason: "Выберите живого противника" };
-  if (heavy && u.side)
+  const cost = attackCost(u, heavy);
+  if (cost === null)
     return { ok: false, reason: "У противника нет способности" };
-  if (u.ap < (heavy ? 5 : 2)) return { ok: false, reason: "Недостаточно ОД" };
+  if (u.ap < cost) return { ok: false, reason: "Недостаточно ОД" };
   if (distance(u, target) > u.range || distance(u, target) === 0)
     return {
       ok: false,
@@ -185,7 +206,7 @@ export function attack(b, targetId, heavy = false) {
   const damage = Math.min(power, armor ? target.armor : target.hp);
   if (armor) target.armor -= damage;
   else target.hp -= damage;
-  const cost = heavy ? 5 : 2;
+  const cost = attackCost(u, heavy);
   const healthCost = heavy ? (u.sprite === 0 ? 2 : 3) : 0;
   u.ap -= cost;
   u.hp = Math.max(0, u.hp - healthCost);

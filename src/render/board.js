@@ -1,4 +1,3 @@
-import { johnClips, johnTile } from "./john-frames.js";
 import { movementCost } from "../game/engine.js";
 
 const W = 1600,
@@ -63,8 +62,7 @@ export function createBoard(canvas, images) {
     figurePixels = null,
     statBadges = [],
     figureBounds = [],
-    headBounds = [],
-    johnPose = null;
+    headBounds = [];
   function pick(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     const localX = clientX - rect.left,
@@ -161,7 +159,6 @@ export function createBoard(canvas, images) {
     return {
       facings: [...facings].map(([id, facing]) => ({ id, facing })),
       floatingLabels: false,
-      johnPose,
       statBadges: statBadges.map((b) => ({ ...b, rect: { ...b.rect } })),
       figureBounds: figureBounds.map((b) => ({ ...b })),
       headBounds: headBounds.map((b) => ({ ...b })),
@@ -464,8 +461,6 @@ export function createBoard(canvas, images) {
       active || b.units.find((u) => u.hp > 0 && u.id === targetId) || null;
     resize();
     pickRegions = [];
-    johnPose = null;
-    let shotTrace = null;
     ctx.drawImage(images.arena, 0, 0, W, H);
     ctx.save();
     const gridMask = new Path2D();
@@ -562,25 +557,6 @@ export function createBoard(canvas, images) {
       }
       return point(u.x + 0.5, u.y + 0.5);
     }
-    function hitJohn(u) {
-      return (
-        u.sprite === 0 &&
-        anim?.target === u.id &&
-        anim.johnHit &&
-        anim.hitElapsed !== null &&
-        anim.hitElapsed < johnClips.hit.duration
-      );
-    }
-    function johnFrame(u) {
-      if (u.sprite !== 0) return null;
-      const name =
-        anim?.attacker === u.id ? anim.johnShot : hitJohn(u) ? "hit" : null;
-      const clip = name ? johnClips[name] : null;
-      const age = name === "hit" ? anim.hitElapsed : anim?.elapsed;
-      if (!clip || !images[name] || age >= clip.duration) return null;
-      const index = clip.frames.findLastIndex((time) => age >= time);
-      return index < 0 ? null : { name, index, clip };
-    }
     function unit(u) {
       const p = position(u),
         sprite = Number(u.sprite ?? u.id),
@@ -597,7 +573,6 @@ export function createBoard(canvas, images) {
       const hitTargetId =
         typeof anim?.target === "object" ? anim.target.id : anim?.target;
       const progress = anim?.progress ?? 0;
-      const framePose = johnFrame(u);
       const foe =
         attackId === u.id
           ? b.units.find((v) => v.id === hitTargetId)
@@ -632,7 +607,7 @@ export function createBoard(canvas, images) {
         ctx.translate(0, -Math.abs(Math.sin(beat)) * 3.5);
         ctx.rotate(Math.sin(beat) * 0.012);
       }
-      if (attackId === u.id && !anim?.johnShot) {
+      if (attackId === u.id) {
         const target = b.units.find((v) => v.id === hitTargetId),
           tp = target ? position(target) : p;
         const k = Math.sin(progress * Math.PI);
@@ -644,12 +619,7 @@ export function createBoard(canvas, images) {
           sprite === 0 ? -k * 0.025 : Math.sign(tp.x - p.x) * k * 0.055,
         );
       }
-      if (
-        hitTargetId === u.id &&
-        !anim?.johnHit &&
-        progress > 0.4 &&
-        progress < 0.85
-      )
+      if (hitTargetId === u.id && progress > 0.4 && progress < 0.85)
         ctx.translate(Math.sin(progress * 65) * (1 - progress) * 8, 0);
       const nativeFacing = sprite === 4 ? -1 : 1;
       ctx.scale(facing / nativeFacing, 1);
@@ -661,56 +631,22 @@ export function createBoard(canvas, images) {
         footY: p.y,
         matrix: ctx.getTransform(),
       });
-      if (framePose) {
-        const { name, index, clip } = framePose;
-        const { width, height, anchorX, anchorY, bodyHeight } = johnTile;
-        const scale = h / bodyHeight;
-        johnPose = { name, index, facing };
-        // Use the painted flash root on the firing tile, not a cell offset.
-        if (clip.muzzle && clip.frames[index] === clip.impact && foe) {
-          const target = position(foe);
-          const x = p.x + facing * (clip.muzzle.x - anchorX) * scale;
-          const y = p.y + (clip.muzzle.y - anchorY) * scale;
-          // Point-blank targets inside the flash need no backwards trace.
-          if ((target.x - x) * facing > 0) {
-            shotTrace = {
-              x,
-              y,
-              targetX: target.x,
-              targetY: target.y - 85,
-              alpha: Math.max(0, 1 - (anim.elapsed - clip.impact) / 120),
-            };
-          }
-        }
-        ctx.drawImage(
-          images[name],
-          (index % clip.cols) * width,
-          Math.floor(index / clip.cols) * height,
-          width,
-          height,
-          -anchorX * scale,
-          -anchorY * scale,
-          width * scale,
-          height * scale,
-        );
-      } else {
-        ctx.drawImage(
-          images.figures,
-          (sprite * images.figures.width) / 5,
-          0,
-          images.figures.width / 5,
-          710,
-          -w / 2,
-          -h,
-          w,
-          h,
-        );
-      }
+      ctx.drawImage(
+        images.figures,
+        (sprite * images.figures.width) / 5,
+        0,
+        images.figures.width / 5,
+        710,
+        -w / 2,
+        -h,
+        w,
+        h,
+      );
       ctx.restore();
       return { ...p, h };
     }
     const live = b.units
-      .filter((u) => u.hp > 0 || hitJohn(u))
+      .filter((u) => u.hp > 0)
       .sort((a, b) => position(a).y - position(b).y);
     let occluded = false;
     for (const u of live) {
@@ -729,17 +665,6 @@ export function createBoard(canvas, images) {
       ctx.drawImage(images.arena, 0, 0, W, H);
       ctx.restore();
     }
-    if (shotTrace) {
-      ctx.save();
-      ctx.globalAlpha = shotTrace.alpha;
-      ctx.strokeStyle = "#fff0bb";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(shotTrace.x, shotTrace.y);
-      ctx.lineTo(shotTrace.targetX, shotTrace.targetY);
-      ctx.stroke();
-      ctx.restore();
-    }
     for (const e of fx) {
       const age = e.age / 1000,
         k = Math.max(0, Math.min(1, age / 0.7));
@@ -754,7 +679,7 @@ export function createBoard(canvas, images) {
       ctx.strokeText(e.text, p.x + 52, p.y + 30 - k * 16);
       ctx.fillStyle = e.armor ? "#b8e4ed" : "#ffd2a8";
       ctx.fillText(e.text, p.x + 52, p.y + 30 - k * 16);
-      if (k < 0.22 && !e.johnHit) {
+      if (k < 0.22) {
         ctx.strokeStyle = "#ffedbb";
         ctx.lineWidth = 3;
         ctx.beginPath();
@@ -766,12 +691,7 @@ export function createBoard(canvas, images) {
       }
       ctx.restore();
     }
-    drawStats(
-      live.filter((u) => u.hp > 0),
-      active,
-      targetId,
-      heldId,
-    );
+    drawStats(live, active, targetId, heldId);
   }
   return {
     render,
