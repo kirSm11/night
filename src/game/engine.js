@@ -22,11 +22,12 @@ export function blocked(x, y) {
 
 export function createBattle() {
   const specs = [
-    [0, "Джон", 0, 1, 5, 10, 3, 7, 4, 7, 5, 3, 5],
-    [1, "Толстяк", 0, 2, 2, 18, 3, 8, 6, 9, 1, 5, 6],
-    [2, "Налётчик", 1, 6, 1, 5, 5, 10, 3, 3, 1, 4, null],
-    [3, "Громила", 1, 7, 3, 15, 8, 10, 6, 6, 1, 6, null],
-    [4, "Налётчик", 1, 7, 5, 5, 5, 10, 3, 3, 1, 4, null],
+    // id, name, side, x, y, strength, armor, AP, break, range, attack AP
+    [0, "Джон", 0, 1, 5, 6, 3, 7, 2, 5, 3],
+    [1, "Толстяк", 0, 2, 2, 10, 6, 8, 5, 1, 5],
+    [2, "Налётчик", 1, 6, 1, 5, 3, 10, 3, 1, 4],
+    [3, "Громила", 1, 7, 3, 10, 10, 10, 5, 1, 6],
+    [4, "Налётчик", 1, 7, 5, 5, 3, 10, 3, 1, 4],
   ];
   return {
     units: specs.map(
@@ -39,11 +40,9 @@ export function createBattle() {
         hp,
         armor,
         ap,
-        damage,
-        heavyDamage,
+        breakDamage,
         range,
         attackAp,
-        heavyAp,
       ]) => ({
         id,
         name,
@@ -58,12 +57,35 @@ export function createBattle() {
         maxAp: ap,
         moveLimit: id === 2 || id === 4 ? 6 : 3,
         stepsMoved: 0,
-        damage,
-        heavyDamage,
-        attackAp,
-        heavyAp,
+        breakDamage,
         range,
+        attackAp,
         sprite: id,
+        will: 0,
+        maxWill: side === 0 ? 3 : 0,
+        abilityName:
+          side === 0 ? (id === 0 ? "Прицельный выстрел" : "Мощный удар") : null,
+        abilityCost: side === 0 ? 3 : null,
+        abilityWillCost: side === 0 ? 3 : null,
+        abilityAp: side === 0 ? attackAp : null,
+        abilityBonus: side === 0 ? (id === 0 ? 5 : 8) : 0,
+        heavyAp: side === 0 ? attackAp : null,
+        // HP is current strength, not a second pool. Legacy damage follows it.
+        get strength() {
+          return this.hp;
+        },
+        set strength(value) {
+          this.hp = value;
+        },
+        get maxStrength() {
+          return this.maxHp;
+        },
+        set maxStrength(value) {
+          this.maxHp = value;
+        },
+        get damage() {
+          return this.hp;
+        },
       }),
     ),
     turn: 0,
@@ -156,20 +178,35 @@ function crosses(a, t, x, y) {
   return far - near > 1e-9;
 }
 
-export function attackCost(u, heavy = false) {
-  return heavy ? u.heavyAp : u.attackAp;
+export function attackMode(mode = "strength") {
+  if (mode === false || mode === "normal") return "strength";
+  if (mode === true || mode === "heavy") return "ability";
+  return mode;
 }
 
-export function canAttack(b, targetId, heavy = false) {
+export function attackCost(u, mode = "strength") {
+  return attackMode(mode) === "ability" && !u.maxWill ? null : u.attackAp;
+}
+
+export function canAttack(b, targetId, mode = "strength") {
+  mode = attackMode(mode);
   const u = active(b),
-    target = b.units.find((t) => t.id === targetId);
+    id =
+      typeof targetId === "object" && targetId !== null
+        ? targetId.id
+        : targetId,
+    target = b.units.find((t) => t.id === id);
   if (!u) return { ok: false, reason: "Бой завершён" };
+  if (!["armor", "strength", "ability"].includes(mode))
+    return { ok: false, reason: "Неизвестный тип атаки" };
   if (!target || target.hp <= 0 || target.side === u.side)
     return { ok: false, reason: "Выберите живого противника" };
-  const cost = attackCost(u, heavy);
-  if (cost === null)
+  if (mode === "ability" && !u.maxWill)
     return { ok: false, reason: "У противника нет способности" };
-  if (u.ap < cost) return { ok: false, reason: "Недостаточно ОД" };
+  if (mode === "ability" && u.will < u.abilityCost)
+    return { ok: false, reason: "Недостаточно воли" };
+  if (u.ap < attackCost(u, mode))
+    return { ok: false, reason: "Недостаточно ОД" };
   if (distance(u, target) > u.range || distance(u, target) === 0)
     return {
       ok: false,
@@ -196,48 +233,64 @@ function checkStatus(b) {
   else if (!b.units.some((u) => u.side === 1 && u.hp > 0)) b.status = "won";
 }
 
-/** Preview and application share this calculation; only attack mutates state.
- * Ordinary attacks stop at armor even when they could break through it.
- * Abilities apply 2/3 direct health damage, then spend their remaining power
- * against armor. Only that ability remainder can overflow into health.
+/** Strength is simultaneously health and the current base health damage.
+ * Armor strikes never overflow. Abilities spend will and never generate it.
+ * Preview is the single source of truth used by both UI and application.
  */
-export function attackPreview(b, targetId, heavy = false) {
-  const id =
-    typeof targetId === "object" && targetId !== null ? targetId.id : targetId;
-  const allowed = canAttack(b, id, heavy);
+export function attackPreview(b, targetId, mode = "strength") {
+  mode = attackMode(mode);
+  const allowed = canAttack(b, targetId, mode);
   if (!allowed.ok) return allowed;
-  const u = active(b),
+  const id =
+      typeof targetId === "object" && targetId !== null
+        ? targetId.id
+        : targetId,
+    u = active(b),
     target = b.units.find((t) => t.id === id);
-  const power = heavy ? u.heavyDamage : u.damage;
-  const armor = target.armor > 0;
-  const bypass = heavy && armor ? Math.min(power, u.sprite === 0 ? 2 : 3) : 0;
-  const armorDamage = armor ? Math.min(target.armor, power - bypass) : 0;
-  const healthDamage = Math.min(
-    target.hp,
-    heavy || !armor ? power - armorDamage : 0,
-  );
+  let armorDamage = 0,
+    healthDamage = 0;
+  if (mode === "armor") armorDamage = Math.min(target.armor, u.breakDamage);
+  else if (mode === "strength")
+    healthDamage = Math.min(target.hp, Math.max(0, u.hp - target.armor));
+  else
+    healthDamage = Math.min(
+      target.hp,
+      Math.max(0, u.hp + u.abilityBonus - target.armor),
+    );
+  const damage = armorDamage + healthDamage;
+  const willCost = mode === "ability" ? u.abilityCost : 0;
+  const willGain =
+    mode !== "ability" && damage > 0
+      ? Math.max(0, Math.min(1, u.maxWill - u.will))
+      : 0;
   return {
     ok: true,
+    mode,
     armorDamage,
     healthDamage,
-    cost: attackCost(u, heavy),
+    cost: attackCost(u, mode),
     healthCost: 0,
-    damage: armorDamage + healthDamage,
-    armor,
-    penetration: Math.min(bypass, target.hp),
+    willCost,
+    willGain,
+    damage,
+    armor: armorDamage > 0,
+    penetration: 0,
   };
 }
 
-export function attack(b, targetId, heavy = false) {
-  const result = attackPreview(b, targetId, heavy);
+export function attack(b, targetId, mode = "strength") {
+  const result = attackPreview(b, targetId, mode);
   if (!result.ok) return result;
   const id =
-    typeof targetId === "object" && targetId !== null ? targetId.id : targetId;
-  const u = active(b),
+      typeof targetId === "object" && targetId !== null
+        ? targetId.id
+        : targetId,
+    u = active(b),
     target = b.units.find((t) => t.id === id);
   target.armor -= result.armorDamage;
   target.hp -= result.healthDamage;
   u.ap -= result.cost;
+  u.will = u.will - result.willCost + result.willGain;
   checkStatus(b);
   return result;
 }

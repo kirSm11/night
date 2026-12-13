@@ -14,14 +14,16 @@ export function attackOffset(progress, direction, shot, heavy) {
       phase: "anticipation",
     };
   if (p < CONTACT) {
-    const k = smooth((p - 0.27) / (CONTACT - 0.27));
+    const drive = clamp((p - 0.27) / (CONTACT - 0.27));
+    const k = shot ? smooth(drive) : drive * drive;
     return {
       x: direction * ((shot ? -3 : -6) + (shot ? 1 : 24) * k) * weight,
       y: shot ? 0 : -2 * k,
       phase: "drive",
     };
   }
-  const k = smooth((p - CONTACT) / (1 - CONTACT));
+  const hold = heavy && !shot ? 0.055 : 0.018;
+  const k = smooth((p - CONTACT - hold) / (1 - CONTACT - hold));
   return {
     x: direction * (shot ? -6 : 18) * (1 - k) * weight,
     y: shot ? -Math.sin(k * Math.PI) * 1.5 : -2 * (1 - k),
@@ -31,9 +33,15 @@ export function attackOffset(progress, direction, shot, heavy) {
 export function hitOffset(progress, direction, heavy) {
   const t = (progress - CONTACT) / 0.34;
   if (t <= 0 || t >= 1) return { x: 0, y: 0 };
+  const response =
+    t < 0.18
+      ? 1 - Math.pow(1 - t / 0.18, 3)
+      : t < 0.29
+        ? 1
+        : 1 - smooth((t - 0.29) / 0.71);
   return {
-    x: direction * Math.sin(t * Math.PI) * (heavy ? 11 : 6),
-    y: Math.sin(t * Math.PI) * 1.5,
+    x: direction * response * (heavy ? 12 : 6.5),
+    y: response * (heavy ? 2.5 : 1),
   };
 }
 export function deathPose(age, duration = 650, direction = 1) {
@@ -60,7 +68,12 @@ export function drawCombatEffects(ctx, effects, project) {
       power = e.heavy ? 1.5 : 1;
     const armor = (e.armorDamage ?? (e.armor ? 1 : 0)) > 0,
       health = (e.healthDamage ?? (!e.armor ? 1 : 0)) > 0;
-    const color = armor ? "#b8e3ee" : "#ffc296";
+    const blocked =
+      type !== "defend" &&
+      type !== "cost" &&
+      e.armorDamage === 0 &&
+      e.healthDamage === 0;
+    const color = blocked ? "#b1c6ce" : armor ? "#b8e3ee" : "#ffc296";
     states.push({
       type,
       heavy: !!e.heavy,
@@ -69,6 +82,7 @@ export function drawCombatEffects(ctx, effects, project) {
       targetId: e.targetId,
       armor,
       health,
+      blocked,
     });
     ctx.save();
     if (type === "defend") {
@@ -104,13 +118,43 @@ export function drawCombatEffects(ctx, effects, project) {
         ctx.lineTo(impact.x, impact.y);
         ctx.stroke();
         ctx.fillStyle = "#ffedb5";
+        const angle = Math.atan2(impact.y - muzzle.y, impact.x - muzzle.x),
+          flame = (e.heavy ? 23 : 17) * (1 - k);
+        ctx.save();
+        ctx.translate(muzzle.x, muzzle.y);
+        ctx.rotate(angle);
         ctx.beginPath();
-        ctx.arc(muzzle.x, muzzle.y, (7 + power * 3) * (1 - k), 0, Math.PI * 2);
+        ctx.moveTo(-3, -3);
+        ctx.lineTo(flame * 0.33, -flame * 0.36);
+        ctx.lineTo(flame * 0.44, -flame * 0.1);
+        ctx.lineTo(flame, -flame * 0.02);
+        ctx.lineTo(flame * 0.49, flame * 0.12);
+        ctx.lineTo(flame * 0.28, flame * 0.34);
+        ctx.lineTo(-3, 3);
+        ctx.closePath();
         ctx.fill();
+        ctx.restore();
         ctx.fillStyle = "#fff9dc";
         ctx.beginPath();
         ctx.arc(muzzle.x, muzzle.y, 3.5 * (1 - k), 0, Math.PI * 2);
         ctx.fill();
+      }
+      if (type === "melee" && e.from && age < 180) {
+        const origin = project(e.from.x + 0.5, e.from.y + 0.5),
+          k = clamp(t / 0.18);
+        ctx.globalAlpha = (1 - k) * 0.65;
+        ctx.strokeStyle = e.heavy ? "#ffe2a5" : "#e9d8b6";
+        ctx.lineWidth = (e.heavy ? 6 : 3) * (1 - k) + 0.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(origin.x + (impact.x - origin.x) * 0.24, origin.y - 100);
+        ctx.quadraticCurveTo(
+          (origin.x + impact.x) / 2,
+          Math.min(origin.y - 100, impact.y) - 24,
+          impact.x,
+          impact.y,
+        );
+        ctx.stroke();
       }
       if (age < 240) {
         const k = clamp(t / 0.24);
@@ -150,9 +194,9 @@ export function drawCombatEffects(ctx, effects, project) {
       }
       if (age < 360) {
         const k = clamp(t / 0.36),
-          count = e.heavy ? 16 : 7;
+          count = blocked ? 5 : e.heavy ? 16 : 7;
         ctx.globalAlpha = 1 - k;
-        ctx.strokeStyle = armor ? "#c5ecf2" : "#ffe0ab";
+        ctx.strokeStyle = blocked ? "#b3c0c6" : armor ? "#c5ecf2" : "#ffe0ab";
         ctx.lineWidth = armor ? 2.3 : 1.6;
         ctx.lineCap = "round";
         for (let i = 0; i < count; i++) {
