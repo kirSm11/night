@@ -71,6 +71,71 @@ async function tapCell(page, x, y) {
   expect(point, `cell ${x},${y} must be visible and clickable`).not.toBeNull();
   await page.touchscreen.tap(...point);
 }
+async function expectFullBleed(page, selector, background) {
+  const edges = await page.locator(selector).evaluate((canvas, background) => {
+    const ctx = canvas.getContext("2d"),
+      w = canvas.width,
+      h = canvas.height;
+    const samples = [0.01, 0.25, 0.5, 0.75, 0.99];
+    const point = (x, y) => [
+      ...ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data,
+    ];
+    return [
+      samples.map((t) => point(t * (w - 1), 1)),
+      samples.map((t) => point(t * (w - 1), h - 2)),
+      samples.map((t) => point(1, t * (h - 1))),
+      samples.map((t) => point(w - 2, t * (h - 1))),
+    ].map((edge) => ({
+      opaque: edge.every((p) => p[3] === 255),
+      painted: edge.filter((p) =>
+        p.slice(0, 3).some((c, i) => c !== background[i]),
+      ).length,
+    }));
+  }, background);
+  for (const edge of edges) {
+    expect(edge.opaque).toBe(true);
+    expect(edge.painted).toBeGreaterThan(1);
+  }
+}
+async function expectQueueStats(page) {
+  const data = await page.evaluate(() => ({
+    units: window.nightTest.battle.units
+      .filter((u) => u.hp > 0)
+      .map((u) => ({ id: u.id, armor: u.armor, hp: u.hp })),
+    cards: [...document.querySelectorAll("#queue .turn-card")].map((card) => ({
+      id: Number(card.dataset.unitId),
+      armor: card.querySelector(".turn-armor")?.textContent,
+      hp: card.querySelector(".turn-health")?.textContent,
+      visible: [
+        card,
+        card.querySelector(".turn-armor"),
+        card.querySelector(".turn-health"),
+      ].every((el) => {
+        if (!el) return false;
+        const r = el.getBoundingClientRect(),
+          style = getComputedStyle(el);
+        return (
+          r.width > 0 &&
+          r.height > 0 &&
+          r.left >= 0 &&
+          r.top >= 0 &&
+          r.right <= innerWidth &&
+          r.bottom <= innerHeight &&
+          style.visibility !== "hidden" &&
+          Number(style.opacity) > 0
+        );
+      }),
+    })),
+  }));
+  expect(data.cards).toHaveLength(data.units.length);
+  for (const unit of data.units) {
+    const card = data.cards.find((c) => c.id === unit.id);
+    expect(card).toBeDefined();
+    expect(card.visible).toBe(true);
+    expect(Number(card.armor?.match(/\d+/)?.[0])).toBe(unit.armor);
+    expect(Number(card.hp?.match(/\d+/)?.[0])).toBe(unit.hp);
+  }
+}
 test("new artwork, three scenes and complete combat mechanics", async ({
   page,
 }, testInfo) => {
@@ -116,6 +181,7 @@ test("new artwork, three scenes and complete combat mechanics", async ({
   await expect(page.locator("#confirm")).toBeVisible();
   await page.locator("#confirm").tap();
   await idle(page, 0);
+  await expectQueueStats(page);
   expect(
     await page.evaluate(() => [
       window.nightTest.battle.units[2].armor,
@@ -131,6 +197,7 @@ test("new artwork, three scenes and complete combat mechanics", async ({
   await tapCell(page, 7, 1);
   await page.locator("#confirm").tap();
   await idle(page, 0);
+  await expectQueueStats(page);
   expect(
     await page.evaluate(() => [
       window.nightTest.battle.units[2].hp,
@@ -154,6 +221,7 @@ test("new artwork, three scenes and complete combat mechanics", async ({
     await page.evaluate(() => window.nightTest.battle.units[1].armor),
   ).toBe(2);
   await idle(page, 0);
+  await expectQueueStats(page);
   expect(await page.evaluate(() => window.nightTest.battle.round)).toBe(2);
   await expect(page.locator("#ap")).toHaveText("ОД: 8/8");
   await page.screenshot({ path: testInfo.outputPath("new-combat.png") });
@@ -215,7 +283,10 @@ for (const viewport of [
       height: viewport.height,
     });
     await loaded(page);
+    await expectFullBleed(page, "#story-art", [32, 40, 39]);
     await storyToBattle(page);
+    await expectFullBleed(page, "#field", [23, 35, 33]);
+    await expectQueueStats(page);
     const rects = await page.evaluate(() => {
       const rect = (selector) => {
         const r = document.querySelector(selector).getBoundingClientRect();
@@ -263,7 +334,7 @@ for (const viewport of [
     }
     expect(rects.queue.y).toBeGreaterThanOrEqual(rects.top.y - 1);
     expect(rects.queue.bottom).toBeLessThanOrEqual(rects.top.bottom + 1);
-    // Real canvas draw calls confirm crowded fighters have no name or stat badges.
+    // Every fighter keeps visible numeric armor and health, even in a crowd.
     const visual = await page.evaluate(async () => {
       const api = window.nightTest;
       [
@@ -273,23 +344,55 @@ for (const viewport of [
         [7, 2],
         [8, 1],
       ].forEach(([x, y], i) => Object.assign(api.battle.units[i], { x, y }));
-      const ctx = document.querySelector("#field").getContext("2d");
-      const original = ctx.fillText;
-      const labels = [];
-      ctx.fillText = function (text, ...args) {
-        labels.push(String(text));
-        return original.call(this, text, ...args);
-      };
       await new Promise((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(resolve)),
       );
-      ctx.fillText = original;
-      return { labels, state: api.board.debugVisualState() };
+      return {
+        state: api.board.debugVisualState(),
+        units: api.battle.units.filter((u) => u.hp > 0),
+      };
     });
-    expect(visual.labels.filter((text) => /[А-Яа-яЁё♥◆]/.test(text))).toEqual(
-      [],
+    const badges = visual.state.statBadges.map((b) => ({ ...b, ...b.rect }));
+    const visibleFigures = visual.state.figureBounds.filter(
+      (r) =>
+        r.x < rects.field.width &&
+        r.y < rects.field.height &&
+        r.x + r.width > 0 &&
+        r.y + r.height > 0,
     );
-    expect(visual.state.floatingLabels).toBe(false);
+    if (viewport.width > viewport.height)
+      expect(badges).toHaveLength(visual.units.length);
+    expect(new Set(badges.map((b) => b.id)).size).toBe(badges.length);
+    for (const figure of visibleFigures)
+      expect(badges.find((b) => b.id === figure.id)).toBeDefined();
+    for (const badge of badges) {
+      expect(visibleFigures.some((figure) => figure.id === badge.id)).toBe(
+        true,
+      );
+      const unit = visual.units.find((u) => u.id === badge.id);
+      expect(badge.armor).toBe(unit.armor);
+      expect(badge.hp).toBe(unit.hp);
+      expect(badge.width).toBeGreaterThan(0);
+      expect(badge.height).toBeGreaterThan(0);
+      expect(badge.x).toBeGreaterThanOrEqual(-1);
+      expect(badge.y).toBeGreaterThanOrEqual(-1);
+      expect(badge.x + badge.width).toBeLessThanOrEqual(rects.field.width + 1);
+      expect(badge.y + badge.height).toBeLessThanOrEqual(
+        rects.field.height + 1,
+      );
+      const normalized = (r) => ({
+        ...r,
+        right: r.x + r.width,
+        bottom: r.y + r.height,
+      });
+      for (const figure of [
+        ...visual.state.figureBounds,
+        ...visual.state.headBounds,
+      ])
+        expect(overlaps(normalized(badge), normalized(figure))).toBe(false);
+      for (const other of badges.filter((other) => other.id !== badge.id))
+        expect(overlaps(normalized(badge), normalized(other))).toBe(false);
+    }
     for (const facing of visual.state.facings)
       expect(facing.facing).toBe(facing.id <= 1 ? 1 : -1);
     await page.screenshot({

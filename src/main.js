@@ -36,24 +36,16 @@ function paintStory(canvas, index) {
   g.fillRect(0, 0, canvas.width, canvas.height);
   const image = images.story,
     sh = image.height / 3;
-  const scale = Math.min(canvas.width / image.width, canvas.height / sh);
+  const scale = Math.max(canvas.width / image.width, canvas.height / sh);
   const w = image.width * scale,
     h = sh * scale;
-  const y =
-    innerWidth < 700
-      ? Math.max(70 * dpr, (canvas.height - h) * 0.3)
-      : (canvas.height - h) / 2;
-  g.drawImage(
-    image,
-    0,
-    sh * index,
-    image.width,
-    sh,
-    (canvas.width - w) / 2,
-    y,
-    w,
-    h,
+  const y = index === 0 ? 0 : (canvas.height - h) / 2;
+  const focal = index === 0 ? 0.62 : 0.58;
+  const x = Math.max(
+    canvas.width - w,
+    Math.min(0, canvas.width * 0.5 - w * focal),
   );
+  g.drawImage(image, 0, sh * index, image.width, sh, x, y, w, h);
 }
 function showPage(next) {
   const old = page;
@@ -202,7 +194,14 @@ function update(notice = "") {
     card.className = `turn-card ${v.side ? "enemy" : ""} ${v.id === u.id ? "active" : ""}`;
     card.title = `${v.name}: ${v.maxAp} ОД, броня ${v.armor}, здоровье ${v.hp}`;
     card.innerHTML =
-      '<canvas width="120" height="140"></canvas><small></small>';
+      '<canvas width="120" height="140"></canvas><div class="turn-values"><span class="turn-armor"></span><span class="turn-health"></span></div><small></small>';
+    card.dataset.unitId = v.id;
+    card.setAttribute(
+      "aria-label",
+      `${v.name}: броня ${v.armor}, здоровье ${v.hp}`,
+    );
+    card.querySelector(".turn-armor").textContent = `◆ ${v.armor}`;
+    card.querySelector(".turn-health").textContent = `♥ ${v.hp}`;
     card.querySelector("small").textContent = v.name;
     board.portrait(card.querySelector("canvas"), v.sprite);
     $("#queue").append(card);
@@ -463,7 +462,7 @@ field.onpointerdown = (e) => {
 field.onpointermove = (e) => {
   if (scene !== "battle") return;
   hover = board.cell(e.clientX, e.clientY);
-  if (drag && board.debugVisualState().camera.zoom > 1) {
+  if (drag) {
     const dx = e.clientX - drag.x,
       dy = e.clientY - drag.y;
     if (dragged || Math.hypot(dx, dy) > 7) {
