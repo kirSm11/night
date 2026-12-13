@@ -465,6 +465,7 @@ export function createBoard(canvas, images) {
     resize();
     pickRegions = [];
     johnPose = null;
+    let shotTrace = null;
     ctx.drawImage(images.arena, 0, 0, W, H);
     ctx.save();
     const gridMask = new Path2D();
@@ -665,6 +666,22 @@ export function createBoard(canvas, images) {
         const { width, height, anchorX, anchorY, bodyHeight } = johnTile;
         const scale = h / bodyHeight;
         johnPose = { name, index, facing };
+        // Use the painted flash root on the firing tile, not a cell offset.
+        if (clip.muzzle && clip.frames[index] === clip.impact && foe) {
+          const target = position(foe);
+          const x = p.x + facing * (clip.muzzle.x - anchorX) * scale;
+          const y = p.y + (clip.muzzle.y - anchorY) * scale;
+          // Point-blank targets inside the flash need no backwards trace.
+          if ((target.x - x) * facing > 0) {
+            shotTrace = {
+              x,
+              y,
+              targetX: target.x,
+              targetY: target.y - 85,
+              alpha: Math.max(0, 1 - (anim.elapsed - clip.impact) / 120),
+            };
+          }
+        }
         ctx.drawImage(
           images[name],
           (index % clip.cols) * width,
@@ -712,6 +729,17 @@ export function createBoard(canvas, images) {
       ctx.drawImage(images.arena, 0, 0, W, H);
       ctx.restore();
     }
+    if (shotTrace) {
+      ctx.save();
+      ctx.globalAlpha = shotTrace.alpha;
+      ctx.strokeStyle = "#fff0bb";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(shotTrace.x, shotTrace.y);
+      ctx.lineTo(shotTrace.targetX, shotTrace.targetY);
+      ctx.stroke();
+      ctx.restore();
+    }
     for (const e of fx) {
       const age = e.age / 1000,
         k = Math.max(0, Math.min(1, age / 0.7));
@@ -734,18 +762,6 @@ export function createBoard(canvas, images) {
         ctx.lineTo(p.x + 22, p.y - 110);
         ctx.moveTo(p.x - 13, p.y - 114);
         ctx.lineTo(p.x + 13, p.y - 74);
-        ctx.stroke();
-      }
-      if (e.shot && e.from && k < 0.18) {
-        const from = point(
-          (e.from.x ?? e.from[0]) + 0.5,
-          (e.from.y ?? e.from[1]) + 0.5,
-        );
-        ctx.strokeStyle = "#fff0bb";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(from.x + 20, from.y - 95);
-        ctx.lineTo(p.x, p.y - 85);
         ctx.stroke();
       }
       ctx.restore();

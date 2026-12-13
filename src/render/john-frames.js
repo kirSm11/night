@@ -11,6 +11,7 @@ export const johnClips = {
     cols: 3,
     duration: 733,
     impact: 500,
+    muzzle: { x: 130, y: 51 },
     frames: [0, 500, 567],
   },
   aimed: {
@@ -18,6 +19,7 @@ export const johnClips = {
     cols: 5,
     duration: 1600,
     impact: 1267,
+    muzzle: { x: 131, y: 55 },
     frames: [
       0, 267, 333, 400, 467, 533, 600, 667, 733, 800, 867, 933, 1000, 1067,
       1267, 1367, 1433, 1500, 1567,

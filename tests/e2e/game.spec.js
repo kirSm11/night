@@ -587,3 +587,111 @@ test("John's clips change poses, sync damage and play the reaction even on a let
     () => window.nightTest.board.debugVisualState().johnPose === null,
   );
 });
+
+test("both flashes emit the trace from the painted muzzle in either direction", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await loaded(page);
+  await page.evaluate(() => window.nightTest.startBattle());
+  await page
+    .locator("#battle-scene")
+    .evaluate((el) => el.classList.remove("entering"));
+  await idle(page, 0);
+  for (const [johnShot, slot, impact, muzzleX, muzzleY] of [
+    ["normal", 1, 500, 130, 51],
+    ["aimed", 14, 1267, 131, 55],
+  ]) {
+    for (const facing of [-1, 1]) {
+      const result = await page.evaluate(
+        ({ johnShot, slot, impact, facing, muzzleX, muzzleY }) => {
+          const n = window.nightTest;
+          const canvas = document.querySelector("#field");
+          const ctx = canvas.getContext("2d");
+          const battle = structuredClone(n.battle);
+          const actor = battle.units[0];
+          const target = battle.units[2];
+          Object.assign(actor, { x: 4, y: 1 });
+          Object.assign(target, { x: 4 + facing * 3, y: 1 });
+          for (const other of battle.units)
+            if (other !== actor && other !== target) other.hp = 0;
+          let expected, start, end, trace;
+          const original = {
+            drawImage: ctx.drawImage,
+            moveTo: ctx.moveTo,
+            lineTo: ctx.lineTo,
+            stroke: ctx.stroke,
+          };
+          ctx.drawImage = function (image, ...args) {
+            const [sx, sy, sw, sh, dx, dy, dw, dh] = args;
+            const cols = johnShot === "normal" ? 3 : 5;
+            if (
+              sw === 260 &&
+              sh === 252 &&
+              sx / 260 + (sy / 252) * cols === slot
+            ) {
+              expected = this.getTransform().transformPoint({
+                x: dx + (muzzleX * dw) / sw,
+                y: dy + (muzzleY * dh) / sh,
+              });
+            }
+            return original.drawImage.call(this, image, ...args);
+          };
+          ctx.moveTo = function (x, y) {
+            start = this.getTransform().transformPoint({ x, y });
+            return original.moveTo.call(this, x, y);
+          };
+          ctx.lineTo = function (x, y) {
+            end = this.getTransform().transformPoint({ x, y });
+            return original.lineTo.call(this, x, y);
+          };
+          ctx.stroke = function (...args) {
+            if (this.strokeStyle === "#fff0bb") trace = { start, end };
+            return original.stroke.apply(this, args);
+          };
+          function render(elapsed) {
+            trace = null;
+            n.board.render(battle, {
+              selected: actor,
+              anim: {
+                attacker: actor.id,
+                target: target.id,
+                johnShot,
+                elapsed,
+              },
+            });
+            return trace;
+          }
+          try {
+            const before = render(impact - 1);
+            const after = render(impact + 120);
+            const shot = render(impact + 15);
+            return {
+              before: Boolean(before),
+              after: Boolean(after),
+              error:
+                shot &&
+                Math.hypot(
+                  shot.start.x - expected.x,
+                  shot.start.y - expected.y,
+                ),
+              direction: shot && Math.sign(shot.end.x - shot.start.x),
+              image: canvas.toDataURL("image/png").split(",")[1],
+            };
+          } finally {
+            Object.assign(ctx, original);
+          }
+        },
+        { johnShot, slot, impact, facing, muzzleX, muzzleY },
+      );
+      expect(result.before).toBe(false);
+      expect(result.after).toBe(false);
+      expect(result.direction).toBe(facing);
+      expect(result.error).toBeLessThan(0.01);
+      await testInfo.attach(`${johnShot}-${facing}`, {
+        body: Buffer.from(result.image, "base64"),
+        contentType: "image/png",
+      });
+    }
+  }
+});

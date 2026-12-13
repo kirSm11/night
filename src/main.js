@@ -342,9 +342,7 @@ function doAttack(id, heavy = false) {
         text: `−${result.damage}`,
         age: 0,
         armor: result.armor,
-        shot: u.sprite === 0,
         johnHit,
-        from: [u.x, u.y],
       });
       if (heavy)
         fx.push({
