@@ -319,6 +319,12 @@ for (const viewport of [
     ).toHaveCount(0);
     expect(overlaps(rects.hero, rects.actionPanel)).toBe(false);
     expect(overlaps(rects.queue, rects.hero)).toBe(false);
+    expect(rects.hero.x).toBe(0);
+    expect(rects.hero.bottom).toBe(viewport.height);
+    expect(rects.actionPanel.right).toBe(viewport.width);
+    expect(rects.actionPanel.bottom).toBe(viewport.height);
+    expect(rects.hero.width).toBeLessThanOrEqual(168);
+    expect(rects.hero.height).toBeLessThan(104);
     expect(rects.hero.right).toBeLessThan(viewport.width / 2);
     expect(rects.actionPanel.x).toBeGreaterThan(viewport.width / 2);
     expect(rects.queue.width).toBeLessThan(56);
