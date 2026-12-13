@@ -1,3 +1,5 @@
+import { movementCost } from "../game/engine.js";
+
 const W = 1600,
   H = 900,
   COLS = 9,
@@ -16,6 +18,25 @@ const blocked = (x, y) => x >= 3 && x <= 5 && y >= 2 && y <= 4;
 function point(x, y) {
   const t = y / ROWS;
   return { x: 360 - 180 * t + ((760 + 380 * t) * x) / COLS, y: 250 + 540 * t };
+}
+function crossesRect(a, b, rect) {
+  let near = 0,
+    far = 1;
+  for (const [start, end, lower, upper] of [
+    [a.x, b.x, rect.x, rect.x + rect.width],
+    [a.y, b.y, rect.y, rect.y + rect.height],
+  ]) {
+    const delta = end - start;
+    if (!delta) {
+      if (start <= lower || start >= upper) return false;
+      continue;
+    }
+    const p = (lower - start) / delta,
+      q = (upper - start) / delta;
+    near = Math.max(near, Math.min(p, q));
+    far = Math.min(far, Math.max(p, q));
+  }
+  return far - near > 0.001;
 }
 function polygon(ctx, x, y, inset = 0) {
   const corners = [
@@ -170,7 +191,7 @@ export function createBoard(canvas, images) {
       height: Math.max(...ys) - Math.min(...ys),
     };
   }
-  function drawStats(units, active, targetId) {
+  function drawStats(units, active, targetId, heldId) {
     const width = frame.rect.width,
       height = frame.rect.height;
     figureBounds = pickRegions.map((r) =>
@@ -221,7 +242,7 @@ export function createBoard(canvas, images) {
       );
       const ay = Math.max(margin, Math.min(height - margin - bh, anchor.y));
       const candidates = [
-        { x: ax - bw / 2, y: ay + 10 },
+        { x: ax - bw / 2, y: ay + 15 },
         { x: body.x + body.width + 7, y: ay - bh / 2 },
         { x: body.x - bw - 7, y: ay - bh / 2 },
         { x: ax - bw / 2, y: body.y - bh - 7 },
@@ -258,43 +279,74 @@ export function createBoard(canvas, images) {
       );
       // A playable stage always has open paving; the final clamp also keeps the
       // indicator visible when its unit is outside the camera during a pan.
-      const rect = valid[0] || {
-        x: margin,
-        y: margin + statBadges.length * (bh + 5),
-        width: bw,
-        height: bh,
-      };
+      const clearLink = valid.slice(0, 24).find((r) => {
+        const center = { x: r.x + bw / 2, y: r.y + bh / 2 };
+        return (
+          !figureBounds.some(
+            (f) => f.id !== unit.id && crossesRect(anchor, center, f),
+          ) && !statBadges.some((b) => crossesRect(anchor, center, b.rect))
+        );
+      });
+      const rect = clearLink ||
+        valid[0] || {
+          x: margin,
+          y: margin + statBadges.length * (bh + 5),
+          width: bw,
+          height: bh,
+        };
       statBadges.push({
         id: unit.id,
         armor: unit.armor,
         hp: unit.hp,
         rect,
         anchor,
+        highlighted: unit.id === heldId,
         offscreen:
           anchor.x < 0 || anchor.x > width || anchor.y < 0 || anchor.y > height,
       });
     }
     ctx.save();
     ctx.setTransform(frame.dpr, 0, 0, frame.dpr, 0, 0);
-    // Connector strokes are clipped out of every figure, including faces.
-    ctx.save();
-    for (const body of figureBounds) {
-      const cutout = new Path2D();
-      cutout.rect(0, 0, width, height);
-      cutout.rect(body.x - 2, body.y - 2, body.width + 4, body.height + 4);
-      ctx.clip(cutout, "evenodd");
-    }
-    for (const badge of statBadges) {
-      const r = badge.rect;
-      ctx.strokeStyle = "#e7d3a59c";
-      ctx.lineWidth = 1;
+    const drawOrder = [...statBadges].sort(
+      (a, b) => a.highlighted - b.highlighted,
+    );
+    for (const badge of drawOrder) {
+      if (badge.offscreen) continue;
+      const r = badge.rect,
+        p = badge.anchor,
+        x = Math.max(r.x + 3, Math.min(r.x + r.width - 3, p.x)),
+        y = Math.max(r.y + 3, Math.min(r.y + r.height - 3, p.y)),
+        cx = r.x + r.width / 2,
+        cy = r.y + r.height / 2,
+        dx = p.x - cx,
+        dy = p.y - cy,
+        k = Math.min(r.width / 2 / Math.abs(dx), r.height / 2 / Math.abs(dy)),
+        bright = badge.highlighted,
+        brass = bright ? "#ffe0a6" : "#d4b68a";
+      // End at the visible border of the badge, not underneath its text.
+      ctx.save();
+      ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.moveTo(badge.anchor.x, badge.anchor.y + 2);
-      ctx.lineTo(r.x + r.width / 2, r.y + r.height / 2);
+      ctx.moveTo(
+        Number.isFinite(k) ? cx + dx * k : x,
+        Number.isFinite(k) ? cy + dy * k : y,
+      );
+      ctx.lineTo(p.x, p.y);
+      ctx.lineWidth = bright ? 4.5 : 3.2;
+      ctx.strokeStyle = bright ? "#211911ed" : "#291e16bc";
       ctx.stroke();
+      ctx.lineWidth = bright ? 2.45 : 1.45;
+      ctx.strokeStyle = brass;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, bright ? 4.5 : 3.45, 0, 2 * Math.PI);
+      ctx.fillStyle = "#392b20";
+      ctx.fill();
+      ctx.lineWidth = bright ? 2 : 1.25;
+      ctx.stroke();
+      ctx.restore();
     }
-    ctx.restore();
-    for (const badge of statBadges) {
+    for (const badge of drawOrder) {
       const r = badge.rect;
       ctx.save();
       ctx.translate(r.x, r.y);
@@ -305,14 +357,16 @@ export function createBoard(canvas, images) {
       ctx.fillStyle = "#482a27f2";
       ctx.fillRect(31, 0, 31, 20);
       ctx.shadowBlur = 0;
-      ctx.strokeStyle =
-        badge.id === active?.id
+      ctx.strokeStyle = badge.highlighted
+        ? "#ffe0a6"
+        : badge.id === active?.id
           ? "#e4c586"
           : badge.id === targetId
             ? "#e7a084"
             : "#ad986d";
-      ctx.lineWidth = 1;
+      ctx.lineWidth = badge.highlighted ? 2 : 1;
       ctx.strokeRect(0.5, 0.5, 61, 19);
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(31, 0.5);
       ctx.lineTo(31, 19.5);
@@ -379,6 +433,7 @@ export function createBoard(canvas, images) {
     {
       selected = null,
       targetId = null,
+      heldId = null,
       hover = null,
       targets = new Map(),
       path = [],
@@ -459,7 +514,11 @@ export function createBoard(canvas, images) {
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillStyle = "#efe5ba";
-        ctx.fillText(String(i + 1), p.x, p.y);
+        ctx.fillText(
+          String(active ? movementCost(active, i + 1) : i + 1),
+          p.x,
+          p.y,
+        );
       });
     }
     ctx.restore();
@@ -633,7 +692,7 @@ export function createBoard(canvas, images) {
       }
       ctx.restore();
     }
-    drawStats(live, active, targetId);
+    drawStats(live, active, targetId, heldId);
   }
   return {
     render,

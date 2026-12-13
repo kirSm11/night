@@ -209,6 +209,8 @@ test("new artwork, three scenes and complete combat mechanics", async ({
   await expect(page.locator('[data-action="heavy"]')).toBeDisabled();
   await page.locator('[data-action="abilities"]').tap();
   await tapCell(page, 6, 2);
+  await expect(page.locator("#notice")).toHaveText("Клетка недоступна");
+  await page.locator('[data-action="wait"]').tap();
   await idle(page, 1);
   expect(await page.evaluate(() => window.nightTest.battle.units[0].ap)).toBe(
     0,
@@ -413,3 +415,49 @@ for (const viewport of [
     expect(crossed.find((u) => u.id === 2).facing).toBe(1);
   });
 }
+
+test("holding a fighter highlights their badge and cannot select or attack", async ({
+  page,
+}) => {
+  await loaded(page);
+  await storyToBattle(page);
+  const position = await page.evaluate(() => {
+    const test = window.nightTest;
+    const field = document.querySelector("#field").getBoundingClientRect();
+    const head = test.board
+      .debugVisualState()
+      .headBounds.find((b) => b.id === 3);
+    for (let dy = 0; dy < head.height; dy += 2)
+      for (let dx = 0; dx < head.width; dx += 2) {
+        const x = field.left + head.x + dx;
+        const y = field.top + head.y + dy;
+        if (test.board.pick(x, y) === 3) return { x, y };
+      }
+    return null;
+  });
+  expect(position).not.toBeNull();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [position],
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.nightTest.board
+          .debugVisualState()
+          .statBadges.filter((b) => b.highlighted)
+          .map((b) => b.id),
+      ),
+    )
+    .toEqual([3]);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await expect
+    .poll(() => page.evaluate(() => window.nightTest.state.heldId))
+    .toBeNull();
+  expect(await page.evaluate(() => window.nightTest.state.targetId)).toBeNull();
+  await expect(page.locator("#ap")).toHaveText("ОД: 8/8");
+});

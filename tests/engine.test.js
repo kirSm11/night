@@ -4,6 +4,8 @@ import {
   createBattle,
   active,
   paths,
+  movementCost,
+  remainingMovement,
   move,
   attack,
   canAttack,
@@ -54,7 +56,7 @@ test("central nine cargo cells are solid and boundaries reject fractional coordi
   assert(!blocked(3, 1));
   assert(!blocked(3, 5));
 });
-test("BFS routes cost one AP per cell, allow repeated movement and cannot cross living units", () => {
+test("BFS respects total movement and shared AP across split routes", () => {
   const b = createBattle(),
     u = active(b),
     routes = paths(b);
@@ -63,7 +65,7 @@ test("BFS routes cost one AP per cell, allow repeated movement and cannot cross 
   assert(!routes.has("2,2"));
   for (const [key, route] of routes) {
     let prev = [u.x, u.y];
-    assert(route.length <= u.ap);
+    assert(route.length <= u.moveLimit);
     for (const cell of route) {
       assert.equal(
         Math.abs(prev[0] - cell[0]) + Math.abs(prev[1] - cell[1]),
@@ -75,20 +77,48 @@ test("BFS routes cost one AP per cell, allow repeated movement and cannot cross 
     assert.equal(prev.join(","), key);
   }
   assert(move(b, 2, 5).ok);
-  assert.equal(u.ap, 7);
+  assert.equal(u.ap, 5);
   assert(move(b, 2, 4).ok);
-  assert.equal(u.ap, 6);
+  assert.equal(u.ap, 2);
+  assert(move(b, 2, 3).ok);
+  assert.equal(u.ap, 0);
+  assert.equal(u.stepsMoved, 3);
   const before = JSON.stringify(b);
   assert(!move(b, 3, 4).ok);
   assert.equal(JSON.stringify(b), before);
 });
-test("cargo has reachable northern and southern flanks", () => {
-  const b = createBattle(),
-    u = b.units[0];
-  u.ap = 40;
-  const routes = paths(b, u);
-  assert(routes.has("6,0"));
-  assert(routes.has("6,6"));
+test("full pool buys exactly 3 cells, or 6 for the two raiders", () => {
+  const b = createBattle();
+  assert.deepEqual(
+    b.units.map((u) => u.moveLimit),
+    [3, 3, 6, 3, 6],
+  );
+  const u = active(b);
+  for (const pool of [3, 6, 8]) {
+    u.ap = u.maxAp = pool;
+    assert.equal(movementCost(u, 1), Math.ceil(pool / 3));
+    assert.equal(movementCost(u, 3), pool);
+    assert.equal(remainingMovement(u), 3);
+    assert(!paths(b).has("1,1"));
+  }
+  for (const fast of [b.units[2], b.units[4]]) {
+    assert.equal(remainingMovement(fast), 6);
+    assert.equal(movementCost(fast, 6), 8);
+    assert([...paths(b, fast).values()].some((path) => path.length === 6));
+  }
+});
+test("attacks leave fewer cells and next turn resets distance", () => {
+  const b = clearShot(),
+    u = active(b);
+  assert(attack(b, 4).ok);
+  assert.equal(remainingMovement(u), 2);
+  assert(move(b, 6, 6).ok);
+  assert.equal(remainingMovement(u), 1);
+  assert.equal(u.stepsMoved, 1);
+  for (let i = 0; i < 5; i++) endTurn(b);
+  assert.equal(active(b), u);
+  assert.equal(u.stepsMoved, 0);
+  assert.equal(remainingMovement(u), 3);
 });
 test("range uses Manhattan cells and cover prevents all shots through cargo", () => {
   const b = createBattle(),

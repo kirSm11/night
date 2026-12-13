@@ -42,6 +42,8 @@ export function createBattle() {
         maxArmor: armor,
         ap,
         maxAp: ap,
+        moveLimit: id === 2 || id === 4 ? 6 : 3,
+        stepsMoved: 0,
         damage,
         heavyDamage,
         range,
@@ -69,15 +71,28 @@ const occupant = (b, x, y, except) =>
   b.units.find((u) => u !== except && u.hp > 0 && u.x === x && u.y === y);
 const distance = (a, t) => Math.abs(a.x - t.x) + Math.abs(a.y - t.y);
 
+// Charge by cumulative distance so splitting a route never changes its price.
+export function movementCost(u, steps) {
+  const total = (n) => Math.ceil((n * u.maxAp) / u.moveLimit);
+  return total(u.stepsMoved + steps) - total(u.stepsMoved);
+}
+
+export function remainingMovement(u) {
+  let n = 0;
+  while (u.stepsMoved + n < u.moveLimit && movementCost(u, n + 1) <= u.ap) n++;
+  return n;
+}
+
 export function paths(b, u = active(b)) {
   const found = new Map();
   if (b.status !== "playing" || !u || u.hp <= 0) return found;
   found.set(`${u.x},${u.y}`, []);
+  const limit = remainingMovement(u);
   const queue = [[u.x, u.y]];
   for (let head = 0; head < queue.length; head++) {
     const [x, y] = queue[head];
     const route = found.get(`${x},${y}`);
-    if (route.length >= u.ap) continue;
+    if (route.length >= limit) continue;
     for (const [dx, dy] of STEPS) {
       const nx = x + dx,
         ny = y + dy,
@@ -97,8 +112,10 @@ export function move(b, x, y) {
   if (!path?.length) return { ok: false, reason: "Клетка недоступна" };
   u.x = x;
   u.y = y;
-  u.ap -= path.length;
-  return { ok: true, path, cost: path.length };
+  const cost = movementCost(u, path.length);
+  u.ap -= cost;
+  u.stepsMoved += path.length;
+  return { ok: true, path, cost };
 }
 
 // Clip a ray between cell centers against an open cell interior. Merely touching
@@ -198,6 +215,7 @@ export function endTurn(b) {
     const next = b.units.find((u) => u.id === ORDER[b.turn]);
     if (next?.hp > 0) {
       next.ap = next.maxAp;
+      next.stepsMoved = 0;
       return;
     }
   }

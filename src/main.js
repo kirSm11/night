@@ -21,6 +21,7 @@ let busy = false,
   mode = "normal",
   targetId = null,
   hover = null,
+  heldId = null,
   anim = null,
   fx = [],
   token = 0;
@@ -142,7 +143,11 @@ function update(notice = "") {
   $("#turn-message").textContent = player
     ? `Ход: ${u.name}`
     : `${u.name} · ход противника`;
-  $("#notice").textContent = notice || (player ? "Клетка пути — 1 ОД" : "");
+  $("#notice").textContent =
+    notice ||
+    (player
+      ? `Доступно клеток: ${Engine.remainingMovement(u)} из ${u.moveLimit}`
+      : "");
   $("#action-help").textContent = menu
     ? `${u.sprite === 0 ? "Меткий выстрел" : "Мощный удар"}: ${u.heavyDamage} урона; −${u.sprite === 0 ? 2 : 3} здоровья.`
     : player
@@ -421,7 +426,7 @@ function aiStep() {
     doAttack(attackable[0].id);
     return;
   }
-  if (u.ap < 1) {
+  if (!Engine.remainingMovement(u)) {
     finishTurn();
     return;
   }
@@ -453,36 +458,61 @@ $("#zoomin").onclick = () => board.zoom(0.2);
 $("#zoomout").onclick = () => board.zoom(-0.2);
 $("#fit").onclick = () => board.fit();
 let drag = null,
-  dragged = false;
+  dragged = false,
+  heldClick = false,
+  holdTimer = 0;
+function clearHold() {
+  clearTimeout(holdTimer);
+  heldId = null;
+}
 field.onpointerdown = (e) => {
-  drag = { x: e.clientX, y: e.clientY };
-  dragged = false;
+  if (scene !== "battle" || drag || e.button !== 0) return;
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  dragged = heldClick = false;
+  const unitId = board.pick(e.clientX, e.clientY);
+  if (unitId !== null) {
+    holdTimer = setTimeout(() => {
+      if (drag?.id === e.pointerId && !dragged && scene === "battle") {
+        heldId = unitId;
+        heldClick = true;
+      }
+    }, 330);
+  }
   field.setPointerCapture(e.pointerId);
 };
 field.onpointermove = (e) => {
-  if (scene !== "battle") return;
+  if (scene !== "battle" || (drag && drag.id !== e.pointerId)) return;
   hover = board.cell(e.clientX, e.clientY);
   if (drag) {
     const dx = e.clientX - drag.x,
       dy = e.clientY - drag.y;
     if (dragged || Math.hypot(dx, dy) > 7) {
+      if (heldClick) return;
+      clearHold();
       dragged = true;
       board.pan(dx, dy);
-      drag = { x: e.clientX, y: e.clientY };
+      drag.x = e.clientX;
+      drag.y = e.clientY;
     }
   }
 };
-field.onpointerup = () => {
+function releasePointer(e) {
+  if (drag?.id !== e.pointerId) return;
   drag = null;
-};
-field.onpointercancel = () => {
-  drag = null;
+  clearHold();
+}
+field.onpointerup = releasePointer;
+field.onlostpointercapture = releasePointer;
+field.onpointercancel = (e) => {
+  if (drag?.id !== e.pointerId) return;
+  releasePointer(e);
   dragged = true;
 };
+field.oncontextmenu = (e) => e.preventDefault();
 field.onpointerleave = () => (hover = null);
 field.onclick = (e) => {
-  if (dragged) {
-    dragged = false;
+  if (dragged || heldClick) {
+    dragged = heldClick = false;
     return;
   }
   if (
@@ -531,6 +561,7 @@ function frame(now) {
     board.render(battle, {
       selected: u,
       targetId,
+      heldId,
       hover,
       targets: reachable,
       path: route || [],
@@ -573,7 +604,7 @@ Promise.all(
           return battle;
         },
         get state() {
-          return { scene, page, busy, mode, menu, targetId };
+          return { scene, page, busy, mode, menu, targetId, heldId };
         },
       };
   })
