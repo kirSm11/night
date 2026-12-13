@@ -1,4 +1,10 @@
 import { movementCost } from "../game/engine.js";
+import {
+  attackOffset,
+  hitOffset,
+  deathPose,
+  drawCombatEffects,
+} from "./combat-effects.js";
 
 const W = 1600,
   H = 900,
@@ -63,6 +69,11 @@ export function createBoard(canvas, images) {
     statBadges = [],
     figureBounds = [],
     headBounds = [];
+  let poseState = [],
+    effectsState = [],
+    badgeLayoutKey = "",
+    badgeRects = new Map(),
+    badgeGeometry = new Map();
   function pick(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     const localX = clientX - rect.left,
@@ -95,7 +106,7 @@ export function createBoard(canvas, images) {
     ctx.restore();
     for (let i = pickRegions.length - 1; i >= 0; i--) {
       const r = pickRegions[i];
-      if (cargoHit && r.footY < 570) continue;
+      if (r.interactive === false || (cargoHit && r.footY < 570)) continue;
       const local = new DOMPoint(px, py).matrixTransform(r.matrix.inverse());
       const tx = (local.x + r.w / 2) / r.w,
         ty = (local.y + r.h) / r.h;
@@ -159,6 +170,8 @@ export function createBoard(canvas, images) {
     return {
       facings: [...facings].map(([id, facing]) => ({ id, facing })),
       floatingLabels: false,
+      poses: poseState.map((p) => ({ ...p })),
+      effects: effectsState.map((e) => ({ ...e })),
       statBadges: statBadges.map((b) => ({ ...b, rect: { ...b.rect } })),
       figureBounds: figureBounds.map((b) => ({ ...b })),
       headBounds: headBounds.map((b) => ({ ...b })),
@@ -195,11 +208,16 @@ export function createBoard(canvas, images) {
     const width = frame.rect.width,
       height = frame.rect.height;
     figureBounds = pickRegions.map((r) =>
-      screenBounds(r, [-r.w / 2, -r.h, r.w, r.h]),
+      screenBounds({ ...r, matrix: r.stableMatrix || r.matrix }, [
+        -r.w / 2,
+        -r.h,
+        r.w,
+        r.h,
+      ]),
     );
     headBounds = pickRegions.map((r) => {
       const h = heads[r.sprite];
-      return screenBounds(r, [
+      return screenBounds({ ...r, matrix: r.stableMatrix || r.matrix }, [
         -r.w / 2 +
           ((h[0] - (r.sprite * images.figures.width) / 5) /
             (images.figures.width / 5)) *
@@ -219,6 +237,26 @@ export function createBoard(canvas, images) {
         width: r.width,
         height: r.height,
       }));
+    const layoutKey = JSON.stringify([
+      frame.scale,
+      frame.x,
+      frame.y,
+      frame.rect.width,
+      frame.rect.height,
+    ]);
+    const moved = figureBounds.some((f) => {
+      const old = badgeGeometry.get(f.id);
+      return (
+        old &&
+        (Math.abs(old.x - f.x) > 0.05 ||
+          Math.abs(old.y - f.y) > 0.05 ||
+          Math.abs(old.width - f.width) > 0.05 ||
+          Math.abs(old.height - f.height) > 0.05)
+      );
+    });
+    if (layoutKey !== badgeLayoutKey || moved) badgeRects.clear();
+    badgeLayoutKey = layoutKey;
+    badgeGeometry = new Map(figureBounds.map((f) => [f.id, { ...f }]));
     statBadges = [];
     const intersects = (a, b, pad = 3) =>
       a.x < b.x + b.width + pad &&
@@ -233,7 +271,9 @@ export function createBoard(canvas, images) {
     for (const unit of ordered) {
       const region = pickRegions.find((r) => r.id === unit.id);
       if (!region) continue;
-      const raw = new DOMPoint(0, 0).matrixTransform(region.matrix);
+      const raw = new DOMPoint(0, 0).matrixTransform(
+        region.stableMatrix || region.matrix,
+      );
       const anchor = { x: raw.x / frame.dpr, y: raw.y / frame.dpr };
       const body = figureBounds.find((r) => r.id === unit.id);
       if (
@@ -298,13 +338,25 @@ export function createBoard(canvas, images) {
           ) && !statBadges.some((b) => crossesRect(anchor, center, b.rect))
         );
       });
-      const rect = clearLink ||
+      const cached = badgeRects.get(unit.id);
+      const validCached =
+        cached &&
+        cached.x >= 5 &&
+        cached.y >= 5 &&
+        cached.x + cached.width <= width - 5 &&
+        cached.y + cached.height <= height - 5 &&
+        !panels.some((f) => intersects(cached, f, 4)) &&
+        !figureBounds.some((f) => intersects(cached, f)) &&
+        !statBadges.some((b) => intersects(cached, b.rect, 4));
+      const rect = (validCached ? cached : null) ||
+        clearLink ||
         valid[0] || {
           x: margin,
           y: margin + statBadges.length * (bh + 5),
           width: bw,
           height: bh,
         };
+      badgeRects.set(unit.id, rect);
       statBadges.push({
         id: unit.id,
         armor: unit.armor,
@@ -450,6 +502,7 @@ export function createBoard(canvas, images) {
       path = [],
       anim = null,
       fx = [],
+      dying = [],
       mode = "move",
     } = {},
   ) {
@@ -461,6 +514,7 @@ export function createBoard(canvas, images) {
       active || b.units.find((u) => u.hp > 0 && u.id === targetId) || null;
     resize();
     pickRegions = [];
+    poseState = [];
     ctx.drawImage(images.arena, 0, 0, W, H);
     ctx.save();
     const gridMask = new Path2D();
@@ -550,20 +604,31 @@ export function createBoard(canvas, images) {
             from[1] + (to[1] - from[1]) * k + 0.5,
           ),
           moving: true,
+          gridY: from[1] + (to[1] - from[1]) * k,
           dx: z.x - a.x,
           dy: z.y - a.y,
           step: progress,
         };
       }
-      return point(u.x + 0.5, u.y + 0.5);
+      return { ...point(u.x + 0.5, u.y + 0.5), gridY: u.y };
     }
-    function unit(u) {
+    function unit(u, dyingRecord = null) {
       const p = position(u),
         sprite = Number(u.sprite ?? u.id),
-        h = (sprite === 1 || sprite === 3 ? 200 : 190) * (0.9 + u.y * 0.018),
+        h =
+          (sprite === 1 || sprite === 3 ? 200 : 190) * (0.9 + p.gridY * 0.018),
         w = (h * images.figures.width) / 5 / 710;
       ctx.save();
       ctx.translate(p.x, p.y);
+      const logicalMatrix = ctx.getTransform();
+      const death = dyingRecord
+        ? deathPose(
+            dyingRecord.age,
+            dyingRecord.duration,
+            dyingRecord.sourceDirection,
+          )
+        : null;
+      if (death) ctx.globalAlpha = death.alpha;
       ctx.fillStyle = "#19241b55";
       ctx.beginPath();
       ctx.ellipse(0, 1, 29, 9, 0, 0, Math.PI * 2);
@@ -607,20 +672,19 @@ export function createBoard(canvas, images) {
         ctx.translate(0, -Math.abs(Math.sin(beat)) * 3.5);
         ctx.rotate(Math.sin(beat) * 0.012);
       }
-      if (attackId === u.id) {
-        const target = b.units.find((v) => v.id === hitTargetId),
-          tp = target ? position(target) : p;
-        const k = Math.sin(progress * Math.PI);
-        ctx.translate(
-          Math.sign(tp.x - p.x) * k * (sprite === 0 ? -5 : 23),
-          -k * 3,
-        );
-        ctx.rotate(
-          sprite === 0 ? -k * 0.025 : Math.sign(tp.x - p.x) * k * 0.055,
-        );
-      }
-      if (hitTargetId === u.id && progress > 0.4 && progress < 0.85)
-        ctx.translate(Math.sin(progress * 65) * (1 - progress) * 8, 0);
+      const transient =
+        attackId === u.id
+          ? attackOffset(progress, facing, sprite === 0, !!anim.heavy)
+          : { x: 0, y: 0, phase: "idle" };
+      const impact =
+        hitTargetId === u.id
+          ? hitOffset(progress, -facing, !!anim.heavy)
+          : { x: 0, y: 0 };
+      ctx.translate(
+        transient.x + impact.x + (death?.x || 0),
+        transient.y + impact.y + (death?.y || 0),
+      );
+      if (death) ctx.rotate(death.angle);
       const nativeFacing = sprite === 4 ? -1 : 1;
       ctx.scale(facing / nativeFacing, 1);
       pickRegions.push({
@@ -630,6 +694,8 @@ export function createBoard(canvas, images) {
         h,
         footY: p.y,
         matrix: ctx.getTransform(),
+        stableMatrix: logicalMatrix.scale(facing / nativeFacing, 1),
+        interactive: !dyingRecord && u.hp > 0,
       });
       ctx.drawImage(
         images.figures,
@@ -643,21 +709,50 @@ export function createBoard(canvas, images) {
         h,
       );
       ctx.restore();
+      poseState.push({
+        id: u.id,
+        phase: dyingRecord
+          ? "dying"
+          : hitTargetId === u.id && progress > 0.42 && progress < 0.76
+            ? "hit"
+            : transient.phase,
+        logicalX: p.x,
+        logicalY: p.y,
+        gridY: p.gridY,
+        height: h,
+        visualX: p.x + transient.x + impact.x + (death?.x || 0),
+        visualY: p.y + transient.y + impact.y + (death?.y || 0),
+        alpha: death?.alpha ?? 1,
+        angle: death?.angle ?? 0,
+        dying: !!dyingRecord,
+        interactive: !dyingRecord && u.hp > 0,
+        rigid: true,
+      });
       return { ...p, h };
     }
     const live = b.units
       .filter((u) => u.hp > 0)
       .sort((a, b) => position(a).y - position(b).y);
+    const bodies = [
+      ...live.map((u) => ({ unit: u })),
+      ...dying
+        .filter(
+          (d) =>
+            d.age < (d.duration ?? 650) &&
+            !live.some((u) => u.id === d.unit.id),
+        )
+        .map((d) => ({ unit: d.unit, death: d })),
+    ].sort((a, b) => position(a.unit).y - position(b.unit).y);
     let occluded = false;
-    for (const u of live) {
-      if (!occluded && position(u).y > 570) {
+    for (const body of bodies) {
+      if (!occluded && position(body.unit).y > 570) {
         ctx.save();
         ctx.clip(cargo);
         ctx.drawImage(images.arena, 0, 0, W, H);
         ctx.restore();
         occluded = true;
       }
-      unit(u);
+      unit(body.unit, body.death);
     }
     if (!occluded) {
       ctx.save();
@@ -665,32 +760,7 @@ export function createBoard(canvas, images) {
       ctx.drawImage(images.arena, 0, 0, W, H);
       ctx.restore();
     }
-    for (const e of fx) {
-      const age = e.age / 1000,
-        k = Math.max(0, Math.min(1, age / 0.7));
-      if (k >= 1) continue;
-      const p = point(e.x + 0.5, e.y + 0.5);
-      ctx.save();
-      ctx.globalAlpha = 1 - k;
-      ctx.textAlign = "center";
-      ctx.font = "bold 30px Georgia";
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = "#1b2827";
-      ctx.strokeText(e.text, p.x + 52, p.y + 30 - k * 16);
-      ctx.fillStyle = e.armor ? "#b8e4ed" : "#ffd2a8";
-      ctx.fillText(e.text, p.x + 52, p.y + 30 - k * 16);
-      if (k < 0.22) {
-        ctx.strokeStyle = "#ffedbb";
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(p.x - 22, p.y - 80);
-        ctx.lineTo(p.x + 22, p.y - 110);
-        ctx.moveTo(p.x - 13, p.y - 114);
-        ctx.lineTo(p.x + 13, p.y - 74);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
+    effectsState = drawCombatEffects(ctx, fx, point);
     drawStats(live, active, targetId, heldId);
   }
   return {

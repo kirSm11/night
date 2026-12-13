@@ -22,8 +22,8 @@ export function blocked(x, y) {
 
 export function createBattle() {
   const specs = [
-    [0, "Джон", 0, 1, 5, 10, 3, 7, 4, 7, 5, 3, 6],
-    [1, "Толстяк", 0, 2, 2, 18, 3, 8, 6, 9, 1, 5, 8],
+    [0, "Джон", 0, 1, 5, 10, 3, 7, 4, 7, 5, 3, 5],
+    [1, "Толстяк", 0, 2, 2, 18, 3, 8, 6, 9, 1, 5, 6],
     [2, "Налётчик", 1, 6, 1, 5, 5, 10, 3, 3, 1, 4, null],
     [3, "Громила", 1, 7, 3, 15, 8, 10, 6, 6, 1, 6, null],
     [4, "Налётчик", 1, 7, 5, 5, 5, 10, 3, 3, 1, 4, null],
@@ -196,22 +196,50 @@ function checkStatus(b) {
   else if (!b.units.some((u) => u.side === 1 && u.hp > 0)) b.status = "won";
 }
 
-export function attack(b, targetId, heavy = false) {
-  const allowed = canAttack(b, targetId, heavy);
+/** Preview and application share this calculation; only attack mutates state.
+ * Ordinary attacks stop at armor even when they could break through it.
+ * Abilities apply 2/3 direct health damage, then spend their remaining power
+ * against armor. Only that ability remainder can overflow into health.
+ */
+export function attackPreview(b, targetId, heavy = false) {
+  const id =
+    typeof targetId === "object" && targetId !== null ? targetId.id : targetId;
+  const allowed = canAttack(b, id, heavy);
   if (!allowed.ok) return allowed;
   const u = active(b),
-    target = b.units.find((t) => t.id === targetId);
+    target = b.units.find((t) => t.id === id);
   const power = heavy ? u.heavyDamage : u.damage;
   const armor = target.armor > 0;
-  const damage = Math.min(power, armor ? target.armor : target.hp);
-  if (armor) target.armor -= damage;
-  else target.hp -= damage;
-  const cost = attackCost(u, heavy);
-  const healthCost = heavy ? (u.sprite === 0 ? 2 : 3) : 0;
-  u.ap -= cost;
-  u.hp = Math.max(0, u.hp - healthCost);
+  const bypass = heavy && armor ? Math.min(power, u.sprite === 0 ? 2 : 3) : 0;
+  const armorDamage = armor ? Math.min(target.armor, power - bypass) : 0;
+  const healthDamage = Math.min(
+    target.hp,
+    heavy || !armor ? power - armorDamage : 0,
+  );
+  return {
+    ok: true,
+    armorDamage,
+    healthDamage,
+    cost: attackCost(u, heavy),
+    healthCost: 0,
+    damage: armorDamage + healthDamage,
+    armor,
+    penetration: Math.min(bypass, target.hp),
+  };
+}
+
+export function attack(b, targetId, heavy = false) {
+  const result = attackPreview(b, targetId, heavy);
+  if (!result.ok) return result;
+  const id =
+    typeof targetId === "object" && targetId !== null ? targetId.id : targetId;
+  const u = active(b),
+    target = b.units.find((t) => t.id === id);
+  target.armor -= result.armorDamage;
+  target.hp -= result.healthDamage;
+  u.ap -= result.cost;
   checkStatus(b);
-  return { ok: true, damage, armor, cost, healthCost };
+  return result;
 }
 
 export function defend(b) {

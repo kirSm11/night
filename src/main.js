@@ -1,6 +1,7 @@
 import "./style.css";
 import * as Engine from "./game/engine.js";
 import { createBoard } from "./render/board.js";
+import { CONTACT } from "./render/combat-effects.js";
 
 const $ = (s) => document.querySelector(s);
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -24,6 +25,7 @@ let busy = false,
   heldId = null,
   anim = null,
   fx = [],
+  dying = [],
   token = 0;
 const roles = ["Стрелок", "Тяжеловес", "Налётчик", "Громила", "Налётчик"];
 const field = $("#field");
@@ -81,6 +83,7 @@ function startBattle() {
   hover = null;
   anim = null;
   fx = [];
+  dying = [];
   $("#story-scene").hidden = true;
   $("#battle-scene").hidden = false;
   $("#battle-scene").classList.add("entering");
@@ -95,6 +98,7 @@ function startStory() {
   busy = false;
   anim = null;
   fx = [];
+  dying = [];
   $("#battle-scene").hidden = true;
   $("#story-scene").hidden = false;
   page = 0;
@@ -150,7 +154,9 @@ function update(notice = "") {
     (selectedAttack
       ? [
           u.range === 1 ? "Соседняя клетка" : `До ${u.range} клеток`,
-          heavyPreview ? `−${u.sprite === 0 ? 2 : 3} своего HP` : "",
+          heavyPreview
+            ? `Пробитие ${u.sprite === 0 ? 2 : 3} HP · перелив урона`
+            : "",
         ]
           .filter(Boolean)
           .join(" · ")
@@ -164,9 +170,7 @@ function update(notice = "") {
         "heavy",
         u.sprite === 0 ? "Прицельный выстрел" : "Мощный удар",
         u.sprite === 0 ? 1 : 2,
-        heavyCost === null
-          ? ""
-          : `${heavyCost} ОД · −${u.sprite === 0 ? 2 : 3} ♥`,
+        heavyCost === null ? "" : `${heavyCost} ОД`,
         locked || u.ap < heavyCost,
       ),
       actionButton("abilities", "Назад", 4, "", locked),
@@ -221,7 +225,7 @@ function update(notice = "") {
     $("#queue").append(card);
   }
   updateTarget();
-  if (battle.status !== "playing") {
+  if (battle.status !== "playing" && !busy) {
     $("#result").hidden = false;
     $("#result-title").textContent =
       battle.status === "won" ? "Причал наш" : "Отряд пал";
@@ -246,9 +250,19 @@ function updateTarget() {
   }
   $("#confirm").hidden = false;
   const status = Engine.canAttack(battle, t.id, mode === "heavy");
-  const damage = mode === "heavy" ? u.heavyDamage : u.damage;
+  const preview = status.ok
+    ? Engine.attackPreview(battle, t.id, mode === "heavy")
+    : null;
+  const losses = preview
+    ? [
+        preview.armorDamage ? `−${preview.armorDamage} брони` : "",
+        preview.healthDamage ? `−${preview.healthDamage} здоровья` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : status.reason;
   $("#target-text").textContent =
-    `${t.name} · ◆ ${t.armor} · ♥ ${t.hp} · ${status.ok ? `−${Math.min(damage, t.armor || t.hp)} ${t.armor ? "брони" : "здоровья"}` : status.reason}`;
+    `${t.name} · ◆ ${t.armor} · ♥ ${t.hp} · ${losses}`;
   $("#confirm").disabled = !status.ok;
   $("#confirm").textContent =
     mode === "heavy"
@@ -285,6 +299,7 @@ function chooseAction(action) {
         text: `+${result.restored} ◆`,
         age: 0,
         armor: true,
+        type: "defend",
       });
       update();
       scheduleAI();
@@ -313,50 +328,69 @@ function doAttack(id, heavy = false) {
   busy = true;
   targetId = null;
   const localToken = token;
+  const duration = reduced ? 30 : heavy ? 1050 : 850;
+  const contact = CONTACT;
   anim = {
     attacker: u.id,
     target: t.id,
     progress: 0,
     heavy,
     start: performance.now(),
-    duration: reduced ? 30 : 650,
+    duration,
   };
   update();
   setTimeout(
     () => {
       if (localToken !== token) return;
+      const before = { ...t };
       const result = Engine.attack(battle, id, heavy);
-      if (result.ok) {
-        fx.push({
-          x: t.x,
-          y: t.y,
-          text: `−${result.damage}`,
+      if (!result.ok) return;
+      const text = [
+        result.armorDamage ? `−${result.armorDamage} ◆` : "",
+        result.healthDamage ? `−${result.healthDamage} ♥` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      fx.push({
+        x: t.x,
+        y: t.y,
+        text,
+        age: 0,
+        type: u.sprite === 0 ? "shot" : "melee",
+        heavy,
+        armor: result.armorDamage > 0 && result.healthDamage === 0,
+        armorDamage: result.armorDamage,
+        healthDamage: result.healthDamage,
+        from: { x: u.x, y: u.y },
+        sourceId: u.id,
+        targetId: t.id,
+      });
+      if (t.hp === 0)
+        dying.push({
+          unit: { ...before, hp: 0 },
           age: 0,
-          armor: result.armor,
+          duration: reduced ? 30 : 650,
+          sourceDirection: Math.sign(t.x - u.x) || 1,
         });
-        if (heavy)
-          fx.push({
-            x: u.x,
-            y: u.y,
-            text: `−${result.healthCost} ♥`,
-            age: 0,
-            armor: false,
-          });
-      }
+      update();
     },
-    reduced ? 10 : 270,
+    Math.round(duration * contact),
   );
-  setTimeout(
-    () => {
-      if (localToken !== token) return;
-      anim = null;
-      busy = false;
-      if (u.hp <= 0 && battle.status === "playing") finishTurn();
-      else afterAction();
-    },
-    reduced ? 40 : 720,
-  );
+  function completeAttack() {
+    if (localToken !== token) return;
+    const remaining = Math.max(0, ...dying.map((d) => d.duration - d.age));
+    if (remaining > 0) {
+      setTimeout(completeAttack, remaining + 20);
+      return;
+    }
+    anim = null;
+    busy = false;
+    if (u.hp <= 0 && battle.status === "playing") finishTurn();
+    else afterAction();
+  }
+  setTimeout(completeAttack, duration + 40);
 }
+
 function doMove(x, y) {
   const u = Engine.active(battle),
     from = [u.x, u.y],
@@ -556,6 +590,8 @@ function frame(now) {
   } else if (battle) {
     if (anim) anim.progress = Math.min(1, (now - anim.start) / anim.duration);
     fx.forEach((v) => (v.age += dt));
+    dying.forEach((v) => (v.age += dt));
+    dying = dying.filter((v) => v.age < v.duration);
     fx = fx.filter((v) => v.age < 1200);
     const u = Engine.active(battle);
     const reachable =
@@ -572,6 +608,7 @@ function frame(now) {
       path: route || [],
       anim,
       fx,
+      dying,
       mode,
     });
   }
@@ -609,7 +646,18 @@ Promise.all(
           return battle;
         },
         get state() {
-          return { scene, page, busy, mode, menu, targetId, heldId };
+          return {
+            scene,
+            page,
+            busy,
+            mode,
+            menu,
+            targetId,
+            heldId,
+            anim,
+            fx,
+            dying,
+          };
         },
       };
   })
