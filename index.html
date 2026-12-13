@@ -37,11 +37,23 @@
                 <h1 id="name"></h1>
                 <p id="role"></p>
                 <div id="ap"></div>
+                <div
+                  id="will"
+                  role="group"
+                  aria-label="Воля: +1 за результативную обычную атаку; приём стоит 3"
+                  title="+1 за обычную атаку, нанесшую урон силе или броне. Приём расходует 3 воли."
+                >
+                  <span id="will-value"></span
+                  ><span id="will-pips" aria-hidden="true"></span>
+                </div>
                 <div class="stat armor">
                   <span>БРОНЯ</span><b id="armor"></b>
                 </div>
                 <div class="stat health">
-                  <span>ЗДОРОВЬЕ</span><b id="health"></b>
+                  <span>СИЛА</span><b id="health"></b>
+                </div>
+                <div class="stat break" title="Постоянный урон атаки по броне">
+                  <span>РАЗРУШЕНИЕ</span><b id="break"></b>
                 </div>
               </div>
             </div>

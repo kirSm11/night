@@ -19,6 +19,7 @@ let images = {},
   last = 0;
 let busy = false,
   menu = false,
+  attackMenu = false,
   mode = null,
   targetId = null,
   hover = null,
@@ -78,6 +79,7 @@ function startBattle() {
   board.fit();
   busy = false;
   menu = false;
+  attackMenu = false;
   mode = null;
   targetId = null;
   hover = null;
@@ -141,56 +143,94 @@ function update(notice = "") {
   $("#health").textContent = `♥ ${u.hp}/${u.maxHp}`;
   $("#ap").textContent = `ОД ${u.ap}/${u.maxAp}`;
   board.portrait($("#face"), u.sprite);
-  const selectedAttack = player && (mode === "normal" || mode === "heavy");
-  const heavyPreview = mode === "heavy";
-  const normalCost = Engine.attackCost(u);
-  const heavyCost = Engine.attackCost(u, true);
-  $(".context").hidden = !selectedAttack || battle.status !== "playing";
+  $("#health").title =
+    "Сила — одновременно здоровье и основа урона по силе врага";
+  $("#break").textContent = u.breakDamage;
+  $("#will").hidden = !u.maxWill;
+  $("#will-value").textContent = `Воля ${u.will}/${u.maxWill}`;
+  $("#will-pips").replaceChildren();
+  for (let i = 0; i < u.maxWill; i++) {
+    const pip = document.createElement("span");
+    pip.className = `will-pip ${i < u.will ? "filled" : ""}`;
+    $("#will-pips").append(pip);
+  }
+  const selectedAttack =
+    player && ["strength", "armor", "ability"].includes(mode);
+  const ability = mode === "ability";
+  const cost = Engine.attackCost(u, mode || "strength");
+  const ready = u.maxWill > 0 && u.will >= u.abilityCost;
+  $(".context").hidden =
+    !(selectedAttack || menu || attackMenu) || battle.status !== "playing";
   $("#action-help").textContent = selectedAttack
-    ? `${heavyPreview ? u.heavyDamage : u.damage} урона · ${heavyPreview ? heavyCost : normalCost} ОД`
-    : "";
+    ? mode === "armor"
+      ? `Разрушение ${u.breakDamage} · ${cost} ОД`
+      : ability
+        ? `${u.abilityName} · ${cost} ОД + ${u.abilityCost} воли`
+        : `Сила ${u.hp} − броня цели · ${cost} ОД`
+    : menu
+      ? `Приём: сила ${u.hp} + ${u.abilityBonus} − броня цели`
+      : "Выберите: по силе или по броне";
   $("#notice").textContent =
     notice ||
-    (selectedAttack
-      ? [
-          u.range === 1 ? "Соседняя клетка" : `До ${u.range} клеток`,
-          heavyPreview
-            ? `Пробитие ${u.sprite === 0 ? 2 : 3} HP · перелив урона`
-            : "",
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : "");
+    (menu && !selectedAttack
+      ? ready
+        ? "Заряд полон — приём готов"
+        : `Обычное попадание: +1 воля. Ещё ${Math.max(0, u.abilityCost - u.will)}.`
+      : ability
+        ? `Сила ${u.hp} + ${u.abilityBonus} − броня цели`
+        : selectedAttack
+          ? "+1 воля за результативную атаку"
+          : "");
   const actions = $("#actions");
   actions.replaceChildren();
   const locked = busy || !player || battle.status !== "playing";
   if (menu) {
     actions.append(
       actionButton(
-        "heavy",
-        u.sprite === 0 ? "Прицельный выстрел" : "Мощный удар",
+        "ability",
+        u.sprite === 0 ? "Прицельный" : "Мощный удар",
         u.sprite === 0 ? 1 : 2,
-        heavyCost === null ? "" : `${heavyCost} ОД`,
-        locked || u.ap < heavyCost,
+        `${u.abilityCost} воли · ${u.attackAp} ОД`,
+        locked || !ready || u.ap < u.attackAp,
       ),
-      actionButton("abilities", "Назад", 4, "", locked),
+      actionButton("back", "Назад", 4, "", locked),
+    );
+  } else if (attackMenu) {
+    actions.append(
+      actionButton(
+        "strength",
+        "В силу",
+        u.sprite === 0 ? 1 : 0,
+        `${u.attackAp} ОД`,
+        locked || u.ap < u.attackAp,
+      ),
+      actionButton(
+        "armor",
+        "В броню",
+        3,
+        `${u.attackAp} ОД`,
+        locked || u.ap < u.attackAp,
+      ),
+      actionButton("back", "Назад", 4, "", locked),
     );
   } else {
+    const special = actionButton(
+      "abilities",
+      "Способности",
+      2,
+      `${u.will}/${u.maxWill} воли`,
+      locked || !u.maxWill,
+    );
+    special.classList.toggle("will-ready", ready);
     actions.append(
       actionButton(
         "normal",
         u.sprite === 0 ? "Выстрел" : "Удар",
         u.sprite === 0 ? 1 : 0,
-        `${normalCost} ОД`,
-        locked || u.ap < normalCost,
+        `${u.attackAp} ОД`,
+        locked || u.ap < u.attackAp,
       ),
-      actionButton(
-        "abilities",
-        "Способности",
-        2,
-        heavyCost === null ? "" : `${heavyCost} ОД`,
-        locked || u.ap < heavyCost,
-      ),
+      special,
       actionButton(
         "defense",
         "Оборона",
@@ -198,7 +238,7 @@ function update(notice = "") {
         "+2 брони",
         locked || u.ap !== u.maxAp,
       ),
-      actionButton("wait", "Пропустить", 4, "Конец хода", locked),
+      actionButton("wait", "Пропуск", 4, "Конец хода", locked),
     );
   }
   $("#queue").replaceChildren();
@@ -211,13 +251,13 @@ function update(notice = "") {
   for (const v of ordered) {
     const card = document.createElement("div");
     card.className = `turn-card ${v.side ? "enemy" : ""} ${v.id === u.id ? "active" : ""}`;
-    card.title = `${v.name}: ${v.maxAp} ОД, броня ${v.armor}, здоровье ${v.hp}`;
+    card.title = `${v.name}: ${v.maxAp} ОД, броня ${v.armor}, сила ${v.hp}`;
     card.innerHTML =
       '<canvas width="120" height="140"></canvas><div class="turn-values"><span class="turn-armor"></span><span class="turn-health"></span></div>';
     card.dataset.unitId = v.id;
     card.setAttribute(
       "aria-label",
-      `${v.name}: броня ${v.armor}, здоровье ${v.hp}`,
+      `${v.name}: броня ${v.armor}, сила ${v.hp}`,
     );
     card.querySelector(".turn-armor").textContent = `◆ ${v.armor}`;
     card.querySelector(".turn-health").textContent = `♥ ${v.hp}`;
@@ -244,40 +284,63 @@ function updateTarget() {
   if (!visible) return;
   if (!t.side) {
     $("#target-text").textContent =
-      `${t.name} · ◆ ${t.armor}/${t.maxArmor} · ♥ ${t.hp}/${t.maxHp}`;
+      `${t.name} · броня ${t.armor} · сила ${t.hp} · разрушение ${t.breakDamage}`;
     $("#confirm").hidden = true;
     return;
   }
   $("#confirm").hidden = false;
-  const status = Engine.canAttack(battle, t.id, mode === "heavy");
-  const preview = status.ok
-    ? Engine.attackPreview(battle, t.id, mode === "heavy")
-    : null;
-  const losses = preview
+  const kind = mode || "strength";
+  const preview = Engine.attackPreview(battle, t.id, kind);
+  const loss = preview.ok
     ? [
         preview.armorDamage ? `−${preview.armorDamage} брони` : "",
-        preview.healthDamage ? `−${preview.healthDamage} здоровья` : "",
+        preview.healthDamage ? `−${preview.healthDamage} силы` : "",
+        preview.damage === 0
+          ? kind === "armor"
+            ? "Броня уже разрушена"
+            : "0 урона — сначала ослабьте броню"
+          : "",
+        preview.willGain ? `+${preview.willGain} воли` : "",
       ]
         .filter(Boolean)
         .join(" · ")
-    : status.reason;
+    : preview.reason;
   $("#target-text").textContent =
-    `${t.name} · ◆ ${t.armor} · ♥ ${t.hp} · ${losses}`;
-  $("#confirm").disabled = !status.ok;
+    `${t.name} · ◆ ${t.armor} · ♥ ${t.hp} · ${loss}`;
+  $("#confirm").disabled = !preview.ok;
   $("#confirm").textContent =
-    mode === "heavy"
+    kind === "ability"
       ? u.sprite === 0
-        ? "Прицельный выстрел"
+        ? "Прицельный"
         : "Мощный удар"
-      : u.sprite === 0
-        ? "Выстрелить"
-        : "Ударить";
+      : kind === "armor"
+        ? "Разрушить броню"
+        : u.sprite === 0
+          ? "Выстрелить"
+          : "Ударить";
 }
 function chooseAction(action) {
   const u = Engine.active(battle);
   if (busy || !u || u.side || battle.status !== "playing") return;
+  if (action === "normal") {
+    attackMenu = true;
+    menu = false;
+    mode = null;
+    targetId = null;
+    update();
+    return;
+  }
   if (action === "abilities") {
-    menu = !menu;
+    menu = true;
+    attackMenu = false;
+    mode = null;
+    targetId = null;
+    update();
+    return;
+  }
+  if (action === "back") {
+    menu = false;
+    attackMenu = false;
     mode = null;
     targetId = null;
     update();
@@ -292,6 +355,7 @@ function chooseAction(action) {
     if (result.ok) {
       targetId = null;
       menu = false;
+      attackMenu = false;
       mode = null;
       fx.push({
         x: u.x,
@@ -306,8 +370,7 @@ function chooseAction(action) {
     }
     return;
   }
-  mode = mode === action ? null : action;
-  if (!mode) targetId = null;
+  mode = action;
   update();
 }
 $("#cancel").onclick = () => {
@@ -315,12 +378,13 @@ $("#cancel").onclick = () => {
   mode = null;
   update();
 };
-$("#confirm").onclick = () => doAttack(targetId, mode === "heavy");
-function doAttack(id, heavy = false) {
+$("#confirm").onclick = () => doAttack(targetId, mode || "strength");
+function doAttack(id, kind = "strength") {
+  const heavy = kind === "ability";
   const u = Engine.active(battle),
     t = battle.units.find((v) => v.id === id);
   if (!t || busy || battle.status !== "playing") return;
-  const status = Engine.canAttack(battle, id, heavy);
+  const status = Engine.canAttack(battle, id, kind);
   if (!status.ok) {
     update(status.reason);
     return;
@@ -343,7 +407,7 @@ function doAttack(id, heavy = false) {
     () => {
       if (localToken !== token) return;
       const before = { ...t };
-      const result = Engine.attack(battle, id, heavy);
+      const result = Engine.attack(battle, id, kind);
       if (!result.ok) return;
       const text = [
         result.armorDamage ? `−${result.armorDamage} ◆` : "",
@@ -437,6 +501,7 @@ function afterAction() {
 function finishTurn() {
   Engine.endTurn(battle);
   menu = false;
+  attackMenu = false;
   mode = null;
   targetId = null;
   hover = null;
@@ -462,11 +527,20 @@ function aiStep() {
   const u = Engine.active(battle);
   if (!u || !u.side || battle.status !== "playing") return;
   const enemies = battle.units.filter((v) => !v.side && v.hp > 0);
-  const attackable = enemies
-    .filter((v) => Engine.canAttack(battle, v.id).ok)
-    .sort((a, b) => a.hp - b.hp);
-  if (attackable.length) {
-    doAttack(attackable[0].id);
+  const choices = [];
+  for (const enemy of enemies)
+    for (const kind of ["strength", "armor"]) {
+      const preview = Engine.attackPreview(battle, enemy.id, kind);
+      if (!preview.ok || !preview.damage) continue;
+      const score =
+        (preview.healthDamage >= enemy.hp ? 1000 : 0) +
+        preview.healthDamage * 1.35 +
+        preview.armorDamage;
+      choices.push({ id: enemy.id, kind, score });
+    }
+  choices.sort((a, b) => b.score - a.score);
+  if (choices.length) {
+    doAttack(choices[0].id, choices[0].kind);
     return;
   }
   if (!Engine.remainingMovement(u)) {
@@ -572,7 +646,11 @@ field.onclick = (e) => {
         : null;
   if (u) {
     targetId = u.id;
-    if (u.side && !mode) mode = "normal";
+    if (u.side && !mode) {
+      mode = "strength";
+      attackMenu = true;
+      menu = false;
+    }
     update();
     return;
   }
@@ -652,6 +730,7 @@ Promise.all(
             busy,
             mode,
             menu,
+            attackMenu,
             targetId,
             heldId,
             anim,

@@ -136,7 +136,31 @@ async function expectQueueStats(page) {
     expect(Number(card.hp?.match(/\d+/)?.[0])).toBe(unit.hp);
   }
 }
-test("new artwork, three scenes and complete combat mechanics", async ({
+async function chooseAttack(page, kind) {
+  if (kind === "ability") {
+    await page.locator('[data-action="abilities"]').tap();
+  } else if (!(await page.locator(`[data-action="${kind}"]`).count())) {
+    await page.locator('[data-action="normal"]').tap();
+  }
+  await page.locator(`[data-action="${kind}"]`).tap();
+}
+async function targetUnit(page, id) {
+  const p = await page.evaluate((id) => {
+    const u = window.nightTest.battle.units.find((u) => u.id === id);
+    return [u.x, u.y];
+  }, id);
+  await tapCell(page, ...p);
+}
+async function returnToActions(page) {
+  if (await page.locator('[data-action="back"]').count())
+    await page.locator('[data-action="back"]').tap();
+}
+async function expectWill(page, n) {
+  await expect(page.locator("#will-value")).toHaveText(`Воля ${n}/3`);
+  await expect(page.locator("#will-pips > span")).toHaveCount(3);
+  await expect(page.locator("#will-pips .filled")).toHaveCount(n);
+}
+test("new stats, separate strength and armor choices, and no will from a zero hit", async ({
   page,
 }, testInfo) => {
   const errors = [];
@@ -154,48 +178,95 @@ test("new artwork, three scenes and complete combat mechanics", async ({
     "icons.png",
     "story.png",
   ]);
-  await page.screenshot({ path: testInfo.outputPath("new-story.png") });
   await storyToBattle(page);
   expect(
     await page.evaluate(() =>
-      window.nightTest.battle.units.map((u) => [u.hp, u.armor, u.ap]),
+      window.nightTest.battle.units.map((u) => [
+        u.armor,
+        u.hp,
+        u.breakDamage,
+        u.ap,
+      ]),
     ),
   ).toEqual([
-    [10, 3, 7],
-    [18, 3, 8],
-    [5, 5, 10],
-    [15, 8, 10],
-    [5, 5, 10],
+    [3, 6, 2, 7],
+    [6, 10, 5, 8],
+    [3, 5, 3, 10],
+    [10, 10, 5, 10],
+    [3, 5, 3, 10],
   ]);
+  await expect(page.locator("#break")).toHaveText("2");
+  await expectWill(page, 0);
+  await page.locator('[data-action="abilities"]').tap();
+  await expect(page.locator('[data-action="ability"]')).toBeDisabled();
+  await expect(page.locator("#notice")).toContainText("Ещё 3");
+  await returnToActions(page);
   await page.evaluate(() => {
-    const u = window.nightTest.battle.units,
-      set = (a, x, y) => Object.assign(a, { x, y });
-    set(u[0], 6, 1);
-    set(u[1], 2, 1);
-    set(u[2], 7, 1);
-    set(u[3], 8, 3);
-    set(u[4], 8, 5);
-    u[2].armor = 1;
+    const u = window.nightTest.battle.units;
+    Object.assign(u[0], { x: 6, y: 1 });
+    Object.assign(u[2], { x: 7, y: 1, armor: 6, hp: 10, maxHp: 10 });
   });
-  await tapCell(page, 7, 1);
-  await expect(page.locator("#confirm")).toBeVisible();
+  await chooseAttack(page, "strength");
+  await targetUnit(page, 2);
+  await expect(page.locator("#target-text")).toContainText("0 урона");
   await page.locator("#confirm").tap();
   await idle(page, 0);
-  await expectQueueStats(page);
+  await expectWill(page, 0);
   expect(
     await page.evaluate(() => [
-      window.nightTest.battle.units[2].armor,
       window.nightTest.battle.units[2].hp,
+      window.nightTest.battle.units[2].armor,
       window.nightTest.battle.units[0].ap,
     ]),
-  ).toEqual([0, 5, 4]);
-  await expect(page.locator('[data-action="defense"]')).toBeDisabled();
-  await expect(page.locator('[data-action="abilities"]')).toBeDisabled();
-  await page.locator('[data-action="wait"]').tap();
-  await idle(page, 1);
-  expect(await page.evaluate(() => window.nightTest.battle.units[0].ap)).toBe(
+  ).toEqual([10, 6, 4]);
+  await chooseAttack(page, "armor");
+  await targetUnit(page, 2);
+  await expect(page.locator("#target-text")).toContainText("−2 брони");
+  await page.locator("#confirm").tap();
+  await idle(page, 0);
+  await expectWill(page, 1);
+  expect(
+    await page.evaluate(() => [
+      window.nightTest.battle.units[2].hp,
+      window.nightTest.battle.units[2].armor,
+      window.nightTest.battle.units[0].ap,
+    ]),
+  ).toEqual([10, 4, 1]);
+  await expectQueueStats(page);
+  await page.screenshot({
+    path: testInfo.outputPath("strength-and-armor.png"),
+  });
+  expect(errors).toEqual([]);
+});
+test("three successful ordinary hits charge will, a learned ability spends it, and defense plus AI preserve the cycle", async ({
+  page,
+}) => {
+  await loaded(page);
+  await storyToBattle(page);
+  await page.evaluate(() => {
+    const u = window.nightTest.battle.units;
+    [
+      [6, 1],
+      [2, 1],
+      [7, 1],
+      [8, 5],
+      [8, 6],
+    ].forEach(([x, y], i) => Object.assign(u[i], { x, y }));
+    Object.assign(u[2], { armor: 0, hp: 10, maxHp: 10 });
+  });
+  await chooseAttack(page, "strength");
+  for (const n of [1, 2]) {
+    await targetUnit(page, 2);
+    await page.locator("#confirm").tap();
+    await idle(page, 0);
+    await expectWill(page, n);
+  }
+  expect(await page.evaluate(() => window.nightTest.battle.units[2].hp)).toBe(
     0,
   );
+  await returnToActions(page);
+  await page.locator('[data-action="wait"]').tap();
+  await idle(page, 1);
   await page.evaluate(() => {
     window.nightTest.battle.units[1].armor = 0;
   });
@@ -204,53 +275,118 @@ test("new artwork, three scenes and complete combat mechanics", async ({
     await page.evaluate(() => window.nightTest.battle.units[1].armor),
   ).toBe(2);
   await idle(page, 0);
-  await expectQueueStats(page);
+  await expectWill(page, 2);
   expect(await page.evaluate(() => window.nightTest.battle.round)).toBe(2);
-  await expect(page.locator("#ap")).toHaveText("ОД 7/7");
-  await page.screenshot({ path: testInfo.outputPath("new-combat.png") });
-  expect(errors).toEqual([]);
+  await chooseAttack(page, "strength");
+  await targetUnit(page, 4);
+  await expect(page.locator("#target-text")).toContainText("−3 силы");
+  await page.locator("#confirm").tap();
+  await idle(page, 0);
+  await expectWill(page, 3);
+  await returnToActions(page);
+  await expect(page.locator('[data-action="abilities"]')).toHaveClass(
+    /will-ready/,
+  );
+  await chooseAttack(page, "ability");
+  await expect(page.locator("#notice")).toContainText("5");
+  await targetUnit(page, 4);
+  await expect(page.locator("#target-text")).toContainText("−2 силы");
+  await page.locator("#confirm").tap();
+  await idle(page, 0);
+  await expectWill(page, 0);
+  expect(
+    await page.evaluate(() => [
+      window.nightTest.battle.units[0].hp,
+      window.nightTest.battle.units[0].ap,
+      window.nightTest.battle.units[4].hp,
+    ]),
+  ).toEqual([6, 1, 0]);
+  await expectQueueStats(page);
 });
-test("actual shots win the battle and replay restores all units", async ({
+test("wounded strength lowers damage, breaking stays fixed, and abilities add a bonus without touching armor", async ({
   page,
 }) => {
-  const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
   await loaded(page);
   await storyToBattle(page);
   await page.evaluate(() => {
-    const u = window.nightTest.battle.units,
-      set = (a, x, y) => Object.assign(a, { x, y });
-    set(u[0], 6, 1);
-    set(u[1], 2, 1);
-    set(u[2], 7, 0);
-    set(u[3], 7, 1);
-    set(u[4], 8, 1);
-    for (const enemy of u.filter((v) => v.side)) {
-      enemy.armor = 0;
-      enemy.hp = 4;
-    }
-    u[4].hp = 0;
+    const a = window.nightTest;
+    a.battle.turn = 2;
+    const u = a.battle.units;
+    Object.assign(u[1], { x: 6, y: 1, hp: 2, will: 3 });
+    Object.assign(u[2], { x: 7, y: 1, armor: 10, hp: 10, maxHp: 10 });
+    Object.assign(u[0], { x: 2, y: 1 });
   });
-  for (const [x, y] of [
-    [7, 0],
-    [7, 1],
-  ]) {
-    await tapCell(page, x, y);
-    await expect(page.locator("#confirm")).toBeVisible();
-    await expect(page.locator("#confirm")).toBeEnabled();
-    await page.locator("#confirm").tap();
-    await page.waitForFunction(() => !window.nightTest.state.busy);
-  }
+  await chooseAttack(page, "strength");
+  await expect(page.locator("#action-help")).toContainText("Сила 2");
+  await targetUnit(page, 2);
+  await expect(page.locator("#target-text")).toContainText("0 урона");
+  await chooseAttack(page, "armor");
+  await targetUnit(page, 2);
+  await expect(page.locator("#target-text")).toContainText("−5 брони");
+  await returnToActions(page);
+  await chooseAttack(page, "ability");
+  await targetUnit(page, 2);
+  await expect(page.locator("#target-text")).toContainText("0 урона");
+  await page.locator("#confirm").tap();
+  await idle(page, 1);
+  await expectWill(page, 0);
+  expect(
+    await page.evaluate(() => [
+      window.nightTest.battle.units[1].hp,
+      window.nightTest.battle.units[2].armor,
+      window.nightTest.battle.units[2].hp,
+      window.nightTest.battle.units[1].ap,
+    ]),
+  ).toEqual([2, 10, 10, 3]);
+  await page.evaluate(() => {
+    const a = window.nightTest;
+    a.startBattle();
+    a.battle.turn = 2;
+    Object.assign(a.battle.units[1], { x: 6, y: 1, will: 3 });
+    Object.assign(a.battle.units[2], { x: 7, y: 1, armor: 10, hp: 10 });
+    Object.assign(a.battle.units[0], { x: 2, y: 1 });
+  });
+  await chooseAttack(page, "ability");
+  await targetUnit(page, 2);
+  await expect(page.locator("#target-text")).toContainText("−8 силы");
+  await expect(page.locator("#target-text")).not.toContainText("брони");
+  await page.locator("#confirm").tap();
+  await idle(page, 1);
+  expect(
+    await page.evaluate(() => [
+      window.nightTest.battle.units[2].armor,
+      window.nightTest.battle.units[2].hp,
+      window.nightTest.battle.units[1].hp,
+    ]),
+  ).toEqual([10, 2, 10]);
+});
+test("real strength strikes win and replay resets strength, armor, will and AP", async ({
+  page,
+}) => {
+  await loaded(page);
+  await storyToBattle(page);
+  await page.evaluate(() => {
+    const u = window.nightTest.battle.units;
+    Object.assign(u[0], { x: 6, y: 1 });
+    Object.assign(u[2], { x: 7, y: 1, armor: 0, hp: 6 });
+    u[3].hp = u[4].hp = 0;
+  });
+  await chooseAttack(page, "strength");
+  await targetUnit(page, 2);
+  await page.locator("#confirm").tap();
   await expect(page.locator("#result-title")).toHaveText("Причал наш");
-  expect(await page.evaluate(() => window.nightTest.battle.status)).toBe("won");
   await page.locator("#replay").tap();
   expect(
-    await page.evaluate(() => window.nightTest.battle.units.map((u) => u.hp)),
-  ).toEqual([10, 18, 5, 15, 5]);
-  expect(await page.evaluate(() => window.nightTest.battle.status)).toBe(
-    "playing",
-  );
-  expect(errors).toEqual([]);
+    await page.evaluate(() =>
+      window.nightTest.battle.units.map((u) => [u.hp, u.armor, u.will, u.ap]),
+    ),
+  ).toEqual([
+    [6, 3, 0, 7],
+    [10, 6, 0, 8],
+    [5, 3, 0, 10],
+    [10, 10, 0, 10],
+    [5, 3, 0, 10],
+  ]);
 });
 
 for (const viewport of [
@@ -304,8 +440,8 @@ for (const viewport of [
     expect(rects.hero.bottom).toBe(viewport.height);
     expect(rects.actionPanel.right).toBe(viewport.width);
     expect(rects.actionPanel.bottom).toBe(viewport.height);
-    expect(rects.hero.width).toBeLessThanOrEqual(171);
-    expect(rects.hero.height).toBeLessThan(104);
+    expect(rects.hero.width).toBeLessThanOrEqual(200);
+    expect(rects.hero.height).toBeLessThan(122);
     expect(rects.hero.right).toBeLessThan(viewport.width / 2);
     expect(rects.actionPanel.x).toBeGreaterThan(viewport.width / 2);
     expect(rects.queue.width).toBeLessThan(56);
@@ -401,6 +537,53 @@ for (const viewport of [
     });
     expect(crossed.find((u) => u.id === 0).facing).toBe(-1);
     expect(crossed.find((u) => u.id === 2).facing).toBe(1);
+    await expectWill(page, 0);
+    await chooseAttack(page, "strength");
+    await expect(page.locator('[data-action="strength"]')).toBeVisible();
+    await expect(page.locator('[data-action="armor"]')).toBeVisible();
+    await expect(page.locator('[data-action="back"]')).toBeVisible();
+    const labels = await page.evaluate(() => {
+      const hero = document
+        .querySelector(".hero-panel")
+        .getBoundingClientRect();
+      return {
+        hero: { x: hero.x, y: hero.y, right: hero.right, bottom: hero.bottom },
+        boxes: [
+          "#will-value",
+          "#will-pips",
+          "#armor",
+          "#health",
+          "#break",
+          ".stat.break>span",
+          ...["strength", "armor", "back"].map((a) => `[data-action="${a}"]`),
+        ].map((selector) => {
+          const r = document.querySelector(selector).getBoundingClientRect();
+          return {
+            selector,
+            x: r.x,
+            y: r.y,
+            right: r.right,
+            bottom: r.bottom,
+            width: r.width,
+            height: r.height,
+          };
+        }),
+      };
+    });
+    for (const box of labels.boxes) {
+      expect(box.width).toBeGreaterThan(0);
+      expect(box.height).toBeGreaterThan(0);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.right).toBeLessThanOrEqual(viewport.width + 1);
+      expect(box.bottom).toBeLessThanOrEqual(viewport.height + 1);
+      if (!box.selector.startsWith("[data-action")) {
+        expect(box.x).toBeGreaterThanOrEqual(labels.hero.x);
+        expect(box.right).toBeLessThanOrEqual(labels.hero.right + 1);
+        expect(box.y).toBeGreaterThanOrEqual(labels.hero.y);
+        expect(box.bottom).toBeLessThanOrEqual(labels.hero.bottom + 1);
+      }
+    }
   });
 }
 
@@ -450,36 +633,13 @@ test("holding a fighter highlights their badge and cannot select or attack", asy
   await expect(page.locator("#ap")).toHaveText("ОД 7/7");
 });
 
-test("attack details appear only for a chosen attack and show real prices", async ({
-  page,
-}) => {
-  await loaded(page);
-  await storyToBattle(page);
-  await expect(page.locator(".context")).toBeHidden();
-  await expect(page.locator(".action.chosen")).toHaveCount(0);
-  await page.locator('[data-action="normal"]').tap();
-  await expect(page.locator("#action-help")).toHaveText("4 урона · 3 ОД");
-  await expect(page.locator("#notice")).toHaveText("До 5 клеток");
-  await page.locator('[data-action="normal"]').tap();
-  await expect(page.locator(".context")).toBeHidden();
-  await page.locator('[data-action="abilities"]').tap();
-  await expect(page.locator(".context")).toBeHidden();
-  await page.locator('[data-action="heavy"]').tap();
-  await expect(page.locator("#action-help")).toHaveText("7 урона · 5 ОД");
-  await expect(page.locator("#notice")).toHaveText(
-    "До 5 клеток · Пробитие 2 HP · перелив урона",
-  );
-  await page.locator('[data-action="abilities"]').tap();
-  await expect(page.locator(".context")).toBeHidden();
-});
-
 test("rounded screen keeps HUD content inside safe area while both frames stay at the corners", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 844, height: 390 });
   await loaded(page);
   await storyToBattle(page);
-  await page.locator('[data-action="normal"]').tap();
+  await chooseAttack(page, "strength");
   const corners = await page.evaluate(() => {
     const scene = document.querySelector("#battle-scene");
     scene.style.setProperty("--device-safe-left", "47px");
@@ -506,51 +666,6 @@ test("rounded screen keeps HUD content inside safe area while both frames stay a
   expect(corners.hint.bottom).toBeLessThanOrEqual(369);
   expect(corners.actions.right).toBeLessThanOrEqual(797);
   expect(corners.actions.bottom).toBeLessThanOrEqual(369);
-});
-
-test("fresh turn allows John's aimed shot and shows the brawler's own prices without loading the removed clips", async ({
-  page,
-}) => {
-  await loaded(page);
-  await storyToBattle(page);
-  await page.evaluate(() => {
-    const u = window.nightTest.battle.units;
-    Object.assign(u[0], { x: 6, y: 1 });
-    Object.assign(u[2], { x: 7, y: 1, armor: 0 });
-  });
-  await page.locator('[data-action="abilities"]').tap();
-  await expect(page.locator('[data-action="heavy"] small')).toHaveText(
-    "5 ОД · пробитие",
-  );
-  await page.locator('[data-action="heavy"]').tap();
-  await tapCell(page, 7, 1);
-  await page.locator("#confirm").tap();
-  await idle(page, 0);
-  expect(
-    await page.evaluate(() =>
-      window.nightTest.battle.units.map((u) => [u.hp, u.ap]).slice(0, 3),
-    ),
-  ).toEqual([
-    [10, 2],
-    [18, 8],
-    [0, 10],
-  ]);
-  await page.locator('[data-action="abilities"]').tap();
-  await page.locator('[data-action="wait"]').tap();
-  await idle(page, 1);
-  await expect(page.locator("#ap")).toHaveText("ОД 8/8");
-  await expect(page.locator('[data-action="normal"] small')).toHaveText("5 ОД");
-  await page.locator('[data-action="abilities"]').tap();
-  await expect(page.locator('[data-action="heavy"] small')).toHaveText(
-    "6 ОД · пробитие",
-  );
-  expect(
-    await page.evaluate(() =>
-      performance
-        .getEntriesByType("resource")
-        .some(({ name }) => /john-(normal|aimed|hit)\.webp/.test(name)),
-    ),
-  ).toBe(false);
 });
 
 test.describe("full-motion combat impact and death", () => {
@@ -607,7 +722,7 @@ test.describe("full-motion combat impact and death", () => {
       [1, true],
     ]) {
       await page.evaluate(
-        ({ actor }) => {
+        ({ actor, heavy }) => {
           const api = window.nightTest;
           api.startBattle();
           const b = api.battle;
@@ -622,29 +737,29 @@ test.describe("full-motion combat impact and death", () => {
           Object.assign(b.units[actor], { x: 6, y: 1 });
           if (actor === 0) Object.assign(b.units[1], { x: 2, y: 2 });
           Object.assign(b.units[2], { hp: 30, maxHp: 30, armor: 5 });
+          b.units[actor].will = heavy ? 3 : 0;
         },
-        { actor },
+        { actor, heavy },
       );
-      if (heavy) {
-        await page.locator('[data-action="abilities"]').tap();
-        await page.locator('[data-action="heavy"]').tap();
-      } else await page.locator('[data-action="normal"]').tap();
+      const kind = heavy ? "ability" : actor === 0 ? "strength" : "armor";
+      await chooseAttack(page, kind);
       await tapCell(page, 7, 1);
       const preview = await page.evaluate(
-        ({ heavy }) =>
+        ({ kind }) =>
           window.nightTest.Engine.attackPreview(
             window.nightTest.battle,
             2,
-            heavy,
+            kind,
           ),
-        { heavy },
+        { kind },
       );
-      await expect(page.locator("#target-text")).toContainText(
-        `−${preview.armorDamage} брони`,
-      );
+      if (preview.armorDamage)
+        await expect(page.locator("#target-text")).toContainText(
+          `−${preview.armorDamage} брони`,
+        );
       if (preview.healthDamage)
         await expect(page.locator("#target-text")).toContainText(
-          `−${preview.healthDamage} здоровья`,
+          `−${preview.healthDamage} силы`,
         );
       await beginTrace(page);
       await page.locator("#confirm").tap();
@@ -670,8 +785,8 @@ test.describe("full-motion combat impact and death", () => {
       expect(effect).toMatchObject({
         type: actor === 0 ? "shot" : "melee",
         heavy,
-        armor: true,
-        health: heavy,
+        armor: actor === 1 && !heavy,
+        health: actor === 0 || heavy,
       });
       const poses = trace.flatMap((f) => f.poses).filter((p) => p.id === actor);
       amplitudes[`${actor}-${heavy}`] = Math.max(
@@ -684,7 +799,7 @@ test.describe("full-motion combat impact and death", () => {
       }));
       expect(final.target.armor).toBe(5 - preview.armorDamage);
       expect(final.target.hp).toBe(30 - preview.healthDamage);
-      expect(final.actor.hp).toBe(actor === 0 ? 10 : 18);
+      expect(final.actor.hp).toBe(actor === 0 ? 6 : 10);
       expect(final.actor.ap).toBe(final.actor.maxAp - preview.cost);
       await page.screenshot({
         path: testInfo.outputPath(`impact-${actor}-${heavy}.png`),
@@ -710,7 +825,7 @@ test.describe("full-motion combat impact and death", () => {
       u[3].hp = 0;
       u[4].hp = 0;
     });
-    await page.locator('[data-action="normal"]').tap();
+    await chooseAttack(page, "strength");
     await tapCell(page, 7, 1);
     const deathPoint = await page.evaluate(() => {
       const b = window.nightTest.board
