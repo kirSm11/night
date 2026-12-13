@@ -469,12 +469,36 @@ test("holding a fighter highlights their badge and cannot select or attack", asy
   await expect(page.locator("#ap")).toHaveText("ОД 8/8");
 });
 
+test("attack details appear only for a chosen attack and show real prices", async ({
+  page,
+}) => {
+  await loaded(page);
+  await storyToBattle(page);
+  await expect(page.locator(".context")).toBeHidden();
+  await expect(page.locator(".action.chosen")).toHaveCount(0);
+  await page.locator('[data-action="normal"]').tap();
+  await expect(page.locator("#action-help")).toHaveText("4 урона · 2 ОД");
+  await expect(page.locator("#notice")).toHaveText("До 5 клеток");
+  await page.locator('[data-action="normal"]').tap();
+  await expect(page.locator(".context")).toBeHidden();
+  await page.locator('[data-action="abilities"]').tap();
+  await expect(page.locator(".context")).toBeHidden();
+  await page.locator('[data-action="heavy"]').tap();
+  await expect(page.locator("#action-help")).toHaveText("7 урона · 5 ОД");
+  await expect(page.locator("#notice")).toHaveText(
+    "До 5 клеток · −2 своего HP",
+  );
+  await page.locator('[data-action="abilities"]').tap();
+  await expect(page.locator(".context")).toBeHidden();
+});
+
 test("rounded screen keeps HUD content inside safe area while both frames stay at the corners", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 844, height: 390 });
   await loaded(page);
   await storyToBattle(page);
+  await page.locator('[data-action="normal"]').tap();
   const corners = await page.evaluate(() => {
     const scene = document.querySelector("#battle-scene");
     scene.style.setProperty("--device-safe-left", "47px");

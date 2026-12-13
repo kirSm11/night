@@ -18,7 +18,7 @@ let images = {},
   last = 0;
 let busy = false,
   menu = false,
-  mode = "normal",
+  mode = null,
   targetId = null,
   hover = null,
   heldId = null,
@@ -76,7 +76,7 @@ function startBattle() {
   board.fit();
   busy = false;
   menu = false;
-  mode = "normal";
+  mode = null;
   targetId = null;
   hover = null;
   anim = null;
@@ -137,16 +137,22 @@ function update(notice = "") {
   $("#health").textContent = `♥ ${u.hp}/${u.maxHp}`;
   $("#ap").textContent = `ОД ${u.ap}/${u.maxAp}`;
   board.portrait($("#face"), u.sprite);
+  const selectedAttack = player && (mode === "normal" || mode === "heavy");
+  const heavyPreview = mode === "heavy";
+  $(".context").hidden = !selectedAttack || battle.status !== "playing";
+  $("#action-help").textContent = selectedAttack
+    ? `${heavyPreview ? u.heavyDamage : u.damage} урона · ${heavyPreview ? 5 : 2} ОД`
+    : "";
   $("#notice").textContent =
     notice ||
-    (player
-      ? `Доступно клеток: ${Engine.remainingMovement(u)} из ${u.moveLimit}`
+    (selectedAttack
+      ? [
+          u.range === 1 ? "Соседняя клетка" : `До ${u.range} клеток`,
+          heavyPreview ? `−${u.sprite === 0 ? 2 : 3} своего HP` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
       : "");
-  $("#action-help").textContent = menu
-    ? `${u.sprite === 0 ? "Меткий выстрел" : "Мощный удар"}: ${u.heavyDamage} урона; −${u.sprite === 0 ? 2 : 3} здоровья.`
-    : player
-      ? `${u.sprite === 0 ? "Выстрел до 5 клеток" : "Удар вблизи"} · ${u.damage} урона`
-      : "Противник выбирает действие…";
   const actions = $("#actions");
   actions.replaceChildren();
   const locked = busy || !player || battle.status !== "playing";
@@ -154,7 +160,7 @@ function update(notice = "") {
     actions.append(
       actionButton(
         "heavy",
-        u.sprite === 0 ? "Меткий выстрел" : "Мощный удар",
+        u.sprite === 0 ? "Прицельный выстрел" : "Мощный удар",
         u.sprite === 0 ? 1 : 2,
         "5 ОД · −" + (u.sprite === 0 ? 2 : 3) + " ♥",
         locked || u.ap < 5,
@@ -237,7 +243,7 @@ function updateTarget() {
   $("#confirm").textContent =
     mode === "heavy"
       ? u.sprite === 0
-        ? "Меткий выстрел"
+        ? "Прицельный выстрел"
         : "Мощный удар"
       : u.sprite === 0
         ? "Выстрелить"
@@ -248,7 +254,7 @@ function chooseAction(action) {
   if (busy || !u || u.side || battle.status !== "playing") return;
   if (action === "abilities") {
     menu = !menu;
-    mode = "normal";
+    mode = null;
     targetId = null;
     update();
     return;
@@ -262,7 +268,7 @@ function chooseAction(action) {
     if (result.ok) {
       targetId = null;
       menu = false;
-      mode = "normal";
+      mode = null;
       fx.push({
         x: u.x,
         y: u.y,
@@ -275,12 +281,14 @@ function chooseAction(action) {
     }
     return;
   }
-  mode = action;
+  mode = mode === action ? null : action;
+  if (!mode) targetId = null;
   update();
 }
 $("#cancel").onclick = () => {
   targetId = null;
-  updateTarget();
+  mode = null;
+  update();
 };
 $("#confirm").onclick = () => doAttack(targetId, mode === "heavy");
 function doAttack(id, heavy = false) {
@@ -387,7 +395,7 @@ function afterAction() {
 function finishTurn() {
   Engine.endTurn(battle);
   menu = false;
-  mode = "normal";
+  mode = null;
   targetId = null;
   hover = null;
   update();
@@ -522,7 +530,8 @@ field.onclick = (e) => {
         : null;
   if (u) {
     targetId = u.id;
-    updateTarget();
+    if (u.side && !mode) mode = "normal";
+    update();
     return;
   }
   if (p) doMove(p.x, p.y);

@@ -193,12 +193,9 @@ canvas {
 .hud-panel {
   min-width: 0;
   pointer-events: auto;
-  border: 1px solid #907a51;
+  border: 1px solid #786443aa;
   border-radius: 3px;
-  background: linear-gradient(160deg, #33271cf6, #221c15f7);
-  box-shadow:
-    inset 0 0 0 2px #160f0c77,
-    0 2px 6px #15110b65;
+  box-shadow: 0 1px 3px #15110b40;
 }
 .hero-panel {
   /* Only the wood frame bleeds into the corners; never its contents. */
@@ -208,6 +205,12 @@ canvas {
   border-left: 0;
   border-bottom: 0;
   border-radius: 0 4px 0 0;
+  background: linear-gradient(
+    160deg,
+    #33271ce8 0%,
+    #271e17dc 62%,
+    #221b1375 100%
+  );
 }
 .hero {
   display: flex;
@@ -304,6 +307,12 @@ canvas {
   border-right: 0;
   border-bottom: 0;
   border-radius: 4px 0 0 0;
+  background: linear-gradient(
+    155deg,
+    #33271cdb 0%,
+    #261e16ca 65%,
+    #211a1265 100%
+  );
 }
 #actions {
   display: grid;
@@ -336,8 +345,15 @@ canvas {
   margin-top: 2px;
 }
 .action.chosen {
-  border-color: #e4c078;
-  box-shadow: inset 0 0 0 1px #e6bf7177;
+  border-color: #c19f66;
+  background: #36291c;
+  box-shadow: none;
+}
+@media (hover: none) {
+  .action:hover:not(:focus-visible) {
+    outline: none;
+    filter: none;
+  }
 }
 #target {
   position: absolute;
