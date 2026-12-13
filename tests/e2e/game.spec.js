@@ -526,3 +526,64 @@ test("rounded screen keeps HUD content inside safe area while both frames stay a
   expect(corners.actions.right).toBeLessThanOrEqual(797);
   expect(corners.actions.bottom).toBeLessThanOrEqual(369);
 });
+
+test("John's clips change poses, sync damage and play the reaction even on a lethal hit", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await loaded(page);
+  await page.evaluate(() => {
+    const n = window.nightTest;
+    n.startBattle();
+    Object.assign(n.battle.units[0], { x: 6, y: 1 });
+    Object.assign(n.battle.units[1], { x: 0, y: 0 });
+    Object.assign(n.battle.units[2], { x: 7, y: 1, armor: 9 });
+  });
+  await page
+    .locator("#battle-scene")
+    .evaluate((el) => el.classList.remove("entering"));
+  await idle(page, 0);
+  for (const [clip, ap, armor] of [
+    ["normal", 6, 5],
+    ["aimed", 1, 0],
+  ]) {
+    if (clip === "aimed") {
+      await page.locator('[data-action="abilities"]').tap();
+      await page.locator('[data-action="heavy"]').tap();
+    }
+    await tapCell(page, 7, 1);
+    await expect(page.locator("#confirm")).toBeEnabled();
+    await page.locator("#confirm").tap();
+    await page.waitForFunction(
+      (clip) =>
+        window.nightTest.board.debugVisualState().johnPose?.name === clip,
+      clip,
+    );
+    expect(await page.evaluate(() => window.nightTest.battle.units[0].ap)).toBe(
+      clip === "normal" ? 8 : 6,
+    );
+    await idle(page, 0);
+    expect(
+      await page.evaluate(() => [
+        window.nightTest.battle.units[0].ap,
+        window.nightTest.battle.units[2].armor,
+        window.nightTest.board.debugVisualState().johnPose,
+      ]),
+    ).toEqual([ap, armor, null]);
+  }
+  await page.locator('[data-action="abilities"]').tap();
+  await page.evaluate(() => {
+    Object.assign(window.nightTest.battle.units[0], { hp: 1, armor: 0 });
+  });
+  await page.locator('[data-action="wait"]').tap();
+  await page.waitForFunction(() => {
+    const n = window.nightTest;
+    return (
+      n.battle.units[0].hp === 0 &&
+      n.board.debugVisualState().johnPose?.name === "hit"
+    );
+  });
+  await page.waitForFunction(
+    () => window.nightTest.board.debugVisualState().johnPose === null,
+  );
+});
