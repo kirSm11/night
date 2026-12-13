@@ -209,6 +209,16 @@ export function createBoard(canvas, images) {
         (h[3] / 710) * r.h,
       ]);
     });
+    const panels = [
+      ...document.querySelectorAll(".hud-panel, #queue, #target:not([hidden])"),
+    ]
+      .map((el) => el.getBoundingClientRect())
+      .map((r) => ({
+        x: r.left - frame.rect.left,
+        y: r.top - frame.rect.top,
+        width: r.width,
+        height: r.height,
+      }));
     statBadges = [];
     const intersects = (a, b, pad = 3) =>
       a.x < b.x + b.width + pad &&
@@ -269,6 +279,7 @@ export function createBoard(canvas, images) {
         .map((r) => ({ ...r, width: bw, height: bh }))
         .filter(
           (r) =>
+            !panels.some((f) => intersects(r, f, 4)) &&
             !figureBounds.some((f) => intersects(r, f)) &&
             !statBadges.some((b) => intersects(r, b.rect, 4)),
         );

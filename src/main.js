@@ -100,11 +100,8 @@ function startStory() {
   page = 0;
   showPage(0);
 }
-$("#restart-story").onclick = startStory;
 $("#replay-story").onclick = startStory;
 $("#replay").onclick = startBattle;
-$("#help").onclick = () => $("#rules").showModal();
-$("#close-rules").onclick = () => $("#rules").close();
 
 function drawIcon(canvas, index) {
   const g = canvas.getContext("2d"),
@@ -138,11 +135,8 @@ function update(notice = "") {
   $("#role").textContent = roles[u.sprite];
   $("#armor").textContent = `◆ ${u.armor}/${u.maxArmor}`;
   $("#health").textContent = `♥ ${u.hp}/${u.maxHp}`;
-  $("#ap").textContent = `ОД: ${u.ap}/${u.maxAp}`;
+  $("#ap").textContent = `ОД ${u.ap}/${u.maxAp}`;
   board.portrait($("#face"), u.sprite);
-  $("#turn-message").textContent = player
-    ? `Ход: ${u.name}`
-    : `${u.name} · ход противника`;
   $("#notice").textContent =
     notice ||
     (player
@@ -199,7 +193,7 @@ function update(notice = "") {
     card.className = `turn-card ${v.side ? "enemy" : ""} ${v.id === u.id ? "active" : ""}`;
     card.title = `${v.name}: ${v.maxAp} ОД, броня ${v.armor}, здоровье ${v.hp}`;
     card.innerHTML =
-      '<canvas width="120" height="140"></canvas><div class="turn-values"><span class="turn-armor"></span><span class="turn-health"></span></div><small></small>';
+      '<canvas width="120" height="140"></canvas><div class="turn-values"><span class="turn-armor"></span><span class="turn-health"></span></div>';
     card.dataset.unitId = v.id;
     card.setAttribute(
       "aria-label",
@@ -207,7 +201,6 @@ function update(notice = "") {
     );
     card.querySelector(".turn-armor").textContent = `◆ ${v.armor}`;
     card.querySelector(".turn-health").textContent = `♥ ${v.hp}`;
-    card.querySelector("small").textContent = v.name;
     board.portrait(card.querySelector("canvas"), v.sprite);
     $("#queue").append(card);
   }
@@ -454,9 +447,6 @@ function aiStep() {
   }
   if (!doMove(...best)) finishTurn();
 }
-$("#zoomin").onclick = () => board.zoom(0.2);
-$("#zoomout").onclick = () => board.zoom(-0.2);
-$("#fit").onclick = () => board.fit();
 let drag = null,
   dragged = false,
   heldClick = false,
@@ -541,9 +531,7 @@ function frame(now) {
   const dt = last ? Math.min(now - last, 80) : 0;
   last = now;
   if (scene === "story") {
-    if (!$("#rules").open) {
-      storyTime += dt;
-    }
+    storyTime += dt;
     const full = paragraphs[page];
     const text = reduced ? full : full.slice(0, Math.floor(storyTime / 25));
     if ($("#prose").textContent !== text) $("#prose").textContent = text;

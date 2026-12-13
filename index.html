@@ -22,19 +22,7 @@
         </div>
       </section>
       <section id="battle-scene" hidden aria-label="Бой на причале">
-        <header id="topbar">
-          <div id="queue" aria-label="Очередь ходов"></div>
-          <div id="turn-message" role="status"></div>
-          <div class="top-tools">
-            <button id="zoomout" aria-label="Уменьшить поле">−</button>
-            <button id="zoomin" aria-label="Приблизить поле">+</button>
-            <button id="fit" aria-label="Вернуть исходный масштаб">⛶</button>
-            <button id="restart-story" aria-label="Начать историю заново">
-              ↶
-            </button>
-            <button id="help" aria-label="Правила боя">?</button>
-          </div>
-        </header>
+        <aside id="queue" aria-label="Очередь ходов"></aside>
         <div id="arena-stage">
           <canvas
             id="field"
@@ -42,22 +30,27 @@
           ></canvas>
         </div>
         <div id="hud">
-          <div class="hero">
-            <canvas id="face" width="140" height="160"></canvas>
-            <div class="hero-stats">
-              <h1 id="name"></h1>
-              <p id="role"></p>
-              <div class="stat armor"><span>БРОНЯ</span><b id="armor"></b></div>
-              <div class="stat health">
-                <span>ЗДОРОВЬЕ</span><b id="health"></b>
+          <div class="hero-panel hud-panel">
+            <div class="hero">
+              <canvas id="face" width="140" height="160"></canvas>
+              <div class="hero-stats">
+                <h1 id="name"></h1>
+                <p id="role"></p>
+                <div id="ap"></div>
+                <div class="stat armor">
+                  <span>БРОНЯ</span><b id="armor"></b>
+                </div>
+                <div class="stat health">
+                  <span>ЗДОРОВЬЕ</span><b id="health"></b>
+                </div>
               </div>
             </div>
+            <div class="context">
+              <p id="action-help"></p>
+              <small id="notice" aria-live="polite"></small>
+            </div>
           </div>
-          <div id="actions"></div>
-          <div class="context">
-            <div id="ap"></div>
-            <p id="action-help"></p>
-            <small id="notice" aria-live="polite"></small>
+          <div class="action-panel hud-panel">
             <div id="target" hidden>
               <span id="target-text"></span>
               <div>
@@ -65,6 +58,7 @@
                 ><button id="cancel" aria-label="Отменить выбор">×</button>
               </div>
             </div>
+            <div id="actions"></div>
           </div>
         </div>
         <div id="result" hidden>
@@ -78,36 +72,6 @@
         </div>
       </section>
       <div id="loading">Поднимается туман…</div>
-      <dialog id="rules">
-        <h2>Бой на причале</h2>
-        <p>
-          Кнопки + и − приближают поле. Кнопка ⛶ возвращает общий план. При
-          увеличении перетаскивайте карту. Выберите бойца, чтобы увидеть его
-          броню и здоровье в нижней панели. Зажмите бойца, чтобы выделить его
-          показатели. Весь запас ОД позволяет пройти до 3 клеток за ход, а двум
-          быстрым налётчикам — до 6. Цена пути пропорциональна его длине.
-          Нажмите на подсвеченную клетку, чтобы подойти, или на врага, чтобы
-          выбрать цель атаки.
-        </p>
-        <p>
-          Обычная атака: 2 ОД. Способность: 5 ОД. У Джона меткий выстрел наносит
-          7 урона и отнимает 2 его здоровья. У Толстяка мощный удар наносит 9
-          урона и отнимает 3 его здоровья.
-        </p>
-        <p>
-          Джон стреляет на 5 клеток. Ящики и живые бойцы перекрывают линию огня.
-          Остальные бьют только соседнюю клетку.
-        </p>
-        <p>
-          Пока есть броня, атака снимает только её. Излишек урона в здоровье не
-          переходит. Цена способности снимает здоровье напрямую.
-        </p>
-        <p>
-          Оборона завершает ход и восстанавливает 2 брони до исходного значения.
-          Она доступна только с полным запасом ОД. Пропуск просто завершает ход.
-        </p>
-        <button id="close-rules">Вернуться</button>
-      </dialog>
     </main>
     <script type="module" src="/src/main.js"></script>
   </body>

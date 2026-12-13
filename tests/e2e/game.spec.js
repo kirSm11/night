@@ -225,7 +225,7 @@ test("new artwork, three scenes and complete combat mechanics", async ({
   await idle(page, 0);
   await expectQueueStats(page);
   expect(await page.evaluate(() => window.nightTest.battle.round)).toBe(2);
-  await expect(page.locator("#ap")).toHaveText("ОД: 8/8");
+  await expect(page.locator("#ap")).toHaveText("ОД 8/8");
   await page.screenshot({ path: testInfo.outputPath("new-combat.png") });
   expect(errors).toEqual([]);
 });
@@ -273,9 +273,10 @@ test("actual shots win the battle and replay restores all units", async ({
 });
 
 for (const viewport of [
-  { width: 1280, height: 590, minimumField: 0.7 },
-  { width: 844, height: 390, minimumField: 0.65 },
-  { width: 390, height: 844, minimumField: 0.5 },
+  { width: 1536, height: 612, minimumField: 0.99 },
+  { width: 1280, height: 590, minimumField: 0.99 },
+  { width: 844, height: 390, minimumField: 0.99 },
+  { width: 390, height: 844, minimumField: 0.99 },
 ]) {
   test(`field and interface stay separate at ${viewport.width}×${viewport.height}`, async ({
     page,
@@ -302,10 +303,10 @@ for (const viewport of [
         };
       };
       return {
-        top: rect("#topbar"),
+        hero: rect(".hero-panel"),
+        actionPanel: rect(".action-panel"),
         arena: rect("#arena-stage"),
         field: rect("#field"),
-        hud: rect("#hud"),
         queue: rect("#queue"),
         actions: rect("#actions"),
       };
@@ -313,29 +314,27 @@ for (const viewport of [
     const overlaps = (a, b) =>
       Math.min(a.right, b.right) - Math.max(a.x, b.x) > 1 &&
       Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y) > 1;
-    expect(overlaps(rects.top, rects.arena)).toBe(false);
-    expect(overlaps(rects.arena, rects.hud)).toBe(false);
-    expect(overlaps(rects.top, rects.hud)).toBe(false);
-    expect(overlaps(rects.queue, rects.field)).toBe(false);
+    await expect(
+      page.locator("#topbar, #turn-message, .top-tools"),
+    ).toHaveCount(0);
+    expect(overlaps(rects.hero, rects.actionPanel)).toBe(false);
+    expect(overlaps(rects.queue, rects.hero)).toBe(false);
+    expect(rects.hero.right).toBeLessThan(viewport.width / 2);
+    expect(rects.actionPanel.x).toBeGreaterThan(viewport.width / 2);
+    expect(rects.queue.width).toBeLessThan(56);
     expect(rects.field.height).toBeGreaterThanOrEqual(
       viewport.height * viewport.minimumField,
     );
     expect(rects.field.width).toBeGreaterThanOrEqual(viewport.width - 2);
-    for (const rect of [
-      rects.top,
-      rects.arena,
-      rects.field,
-      rects.hud,
-      rects.queue,
-      rects.actions,
-    ]) {
+    for (const rect of Object.values(rects)) {
       expect(rect.x).toBeGreaterThanOrEqual(-1);
       expect(rect.y).toBeGreaterThanOrEqual(-1);
       expect(rect.right).toBeLessThanOrEqual(viewport.width + 1);
       expect(rect.bottom).toBeLessThanOrEqual(viewport.height + 1);
     }
-    expect(rects.queue.y).toBeGreaterThanOrEqual(rects.top.y - 1);
-    expect(rects.queue.bottom).toBeLessThanOrEqual(rects.top.bottom + 1);
+    await page.screenshot({
+      path: testInfo.outputPath(`initial-field-${viewport.width}.png`),
+    });
     // Every fighter keeps visible numeric armor and health, even in a crowd.
     const visual = await page.evaluate(async () => {
       const api = window.nightTest;
@@ -387,6 +386,8 @@ for (const viewport of [
         right: r.x + r.width,
         bottom: r.y + r.height,
       });
+      for (const panel of [rects.hero, rects.actionPanel, rects.queue])
+        expect(overlaps(normalized(badge), panel)).toBe(false);
       for (const figure of [
         ...visual.state.figureBounds,
         ...visual.state.headBounds,
@@ -459,5 +460,5 @@ test("holding a fighter highlights their badge and cannot select or attack", asy
     .poll(() => page.evaluate(() => window.nightTest.state.heldId))
     .toBeNull();
   expect(await page.evaluate(() => window.nightTest.state.targetId)).toBeNull();
-  await expect(page.locator("#ap")).toHaveText("ОД: 8/8");
+  await expect(page.locator("#ap")).toHaveText("ОД 8/8");
 });
