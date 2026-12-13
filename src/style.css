@@ -708,3 +708,91 @@ dialog::backdrop {
     transition: none !important;
   }
 }
+/* Keep tactical values visible even when their figures are outside the camera. */
+.turn-card {
+  width: 64px;
+  display: flex;
+  align-items: center;
+}
+.turn-card canvas {
+  width: 29px;
+  height: 100%;
+  flex-shrink: 0;
+}
+.turn-values {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+  align-self: stretch;
+  justify-content: center;
+  padding: 1px 3px;
+  font-size: 11px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  background: #1b1916de;
+}
+.turn-armor {
+  color: #b8e4ef;
+  white-space: nowrap;
+}
+.turn-health {
+  color: #ffb6a4;
+  white-space: nowrap;
+}
+#topbar {
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+}
+#hud {
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+}
+.narrative {
+  padding-left: max(7vw, env(safe-area-inset-left));
+  padding-right: max(7vw, env(safe-area-inset-right));
+}
+@media (max-height: 650px) and (min-width: 701px) {
+  .turn-card {
+    width: 54px;
+  }
+  .turn-card canvas {
+    width: 23px;
+  }
+  .turn-values {
+    font-size: 10px;
+    padding: 0 2px;
+  }
+}
+@media (max-width: 700px) {
+  .turn-card {
+    width: 39px;
+  }
+  .turn-card canvas {
+    width: 16px;
+  }
+  .turn-values {
+    font-size: 9px;
+    padding: 0 1px;
+  }
+  #queue {
+    gap: 2px;
+  }
+  .narrative {
+    padding-left: max(22px, env(safe-area-inset-left));
+    padding-right: max(22px, env(safe-area-inset-right));
+  }
+}
+@media (max-width: 360px) {
+  .turn-card {
+    width: 35px;
+  }
+  .top-tools {
+    gap: 2px;
+  }
+  .top-tools button {
+    width: 26px;
+    min-width: 26px;
+  }
+}

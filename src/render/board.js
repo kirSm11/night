@@ -38,9 +38,22 @@ export function createBoard(canvas, images) {
     manualPan = false;
   const facings = new Map();
   let pickRegions = [],
-    figurePixels = null;
+    figurePixels = null,
+    statBadges = [],
+    figureBounds = [],
+    headBounds = [];
   function pick(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
+    const localX = clientX - rect.left,
+      localY = clientY - rect.top;
+    const badge = statBadges.find(
+      (b) =>
+        localX >= b.rect.x &&
+        localX <= b.rect.x + b.rect.width &&
+        localY >= b.rect.y &&
+        localY <= b.rect.y + b.rect.height,
+    );
+    if (badge) return badge.id;
     const px = (clientX - rect.left) * frame.dpr,
       py = (clientY - rect.top) * frame.dpr;
     if (!figurePixels) {
@@ -78,10 +91,15 @@ export function createBoard(canvas, images) {
     const bounds = short
       ? { x: 220, y: 145, w: 1110, h: 665 }
       : { x: 180, y: 120, w: 1180, h: 695 };
-    const scale = Math.min(width / bounds.w, height / bounds.h) * zoomValue;
+    const scale =
+      Math.max(
+        Math.min(width / bounds.w, height / bounds.h),
+        width / W,
+        height / H,
+      ) * zoomValue;
     let x = width / 2 - (bounds.x + bounds.w / 2 - panX) * scale;
     let y = height / 2 - (bounds.y + bounds.h / 2 - panY) * scale;
-    if (zoomValue > 1 && focus && !manualPan) {
+    if (focus && !manualPan) {
       const p = point(focus.x + 0.5, focus.y + 0.5);
       // Zoom follows the selected figure just enough to keep it fully in view.
       const left = (p.x - 65) * scale + x,
@@ -93,6 +111,8 @@ export function createBoard(canvas, images) {
       if (top < 12) y += 12 - top;
       else if (bottom > height - 12) y -= bottom - height + 12;
     }
+    x = Math.max(width - W * scale, Math.min(0, x));
+    y = Math.max(height - H * scale, Math.min(0, y));
     return { scale, x, y };
   }
   function setZoom(value) {
@@ -118,6 +138,9 @@ export function createBoard(canvas, images) {
     return {
       facings: [...facings].map(([id, facing]) => ({ id, facing })),
       floatingLabels: false,
+      statBadges: statBadges.map((b) => ({ ...b, rect: { ...b.rect } })),
+      figureBounds: figureBounds.map((b) => ({ ...b })),
+      headBounds: headBounds.map((b) => ({ ...b })),
       camera: {
         scale: frame.scale / frame.dpr,
         x: frame.x / frame.dpr,
@@ -127,6 +150,184 @@ export function createBoard(canvas, images) {
         zoom: zoomValue,
       },
     };
+  }
+  function screenBounds(region, rect) {
+    const [x, y, w, h] = rect,
+      m = region.matrix;
+    const corners = [
+      [x, y],
+      [x + w, y],
+      [x + w, y + h],
+      [x, y + h],
+    ].map(([px, py]) => new DOMPoint(px, py).matrixTransform(m));
+    const xs = corners.map((p) => p.x / frame.dpr),
+      ys = corners.map((p) => p.y / frame.dpr);
+    return {
+      id: region.id,
+      x: Math.min(...xs),
+      y: Math.min(...ys),
+      width: Math.max(...xs) - Math.min(...xs),
+      height: Math.max(...ys) - Math.min(...ys),
+    };
+  }
+  function drawStats(units, active, targetId) {
+    const width = frame.rect.width,
+      height = frame.rect.height;
+    figureBounds = pickRegions.map((r) =>
+      screenBounds(r, [-r.w / 2, -r.h, r.w, r.h]),
+    );
+    headBounds = pickRegions.map((r) => {
+      const h = heads[r.sprite];
+      return screenBounds(r, [
+        -r.w / 2 +
+          ((h[0] - (r.sprite * images.figures.width) / 5) /
+            (images.figures.width / 5)) *
+            r.w,
+        -r.h + (h[1] / 710) * r.h,
+        (h[2] / (images.figures.width / 5)) * r.w,
+        (h[3] / 710) * r.h,
+      ]);
+    });
+    statBadges = [];
+    const intersects = (a, b, pad = 3) =>
+      a.x < b.x + b.width + pad &&
+      a.x + a.width > b.x - pad &&
+      a.y < b.y + b.height + pad &&
+      a.y + a.height > b.y - pad;
+    const ordered = [...units].sort(
+      (a, b) =>
+        (a === active ? -2 : a.id === targetId ? -1 : 0) -
+        (b === active ? -2 : b.id === targetId ? -1 : 0),
+    );
+    for (const unit of ordered) {
+      const region = pickRegions.find((r) => r.id === unit.id);
+      if (!region) continue;
+      const raw = new DOMPoint(0, 0).matrixTransform(region.matrix);
+      const anchor = { x: raw.x / frame.dpr, y: raw.y / frame.dpr };
+      const body = figureBounds.find((r) => r.id === unit.id);
+      if (
+        body.x + body.width <= 0 ||
+        body.y + body.height <= 0 ||
+        body.x >= width ||
+        body.y >= height
+      )
+        continue;
+      const bw = 62,
+        bh = 20,
+        margin = 5;
+      const ax = Math.max(
+        margin + bw / 2,
+        Math.min(width - margin - bw / 2, anchor.x),
+      );
+      const ay = Math.max(margin, Math.min(height - margin - bh, anchor.y));
+      const candidates = [
+        { x: ax - bw / 2, y: ay + 10 },
+        { x: body.x + body.width + 7, y: ay - bh / 2 },
+        { x: body.x - bw - 7, y: ay - bh / 2 },
+        { x: ax - bw / 2, y: body.y - bh - 7 },
+      ];
+      for (let radius = 26; radius < Math.max(width, height); radius += 22)
+        for (let step = 0; step < 16; step++) {
+          const angle = Math.PI / 2 + (step * Math.PI) / 8;
+          candidates.push({
+            x: ax + Math.cos(angle) * radius - bw / 2,
+            y: ay + Math.sin(angle) * radius - bh / 2,
+          });
+        }
+      for (let y = margin; y <= height - margin - bh; y += bh + 7)
+        for (let x = margin; x <= width - margin - bw; x += bw + 7)
+          candidates.push({ x, y });
+      const valid = candidates
+        .filter(
+          (r) =>
+            r.x >= margin &&
+            r.y >= margin &&
+            r.x + bw <= width - margin &&
+            r.y + bh <= height - margin,
+        )
+        .map((r) => ({ ...r, width: bw, height: bh }))
+        .filter(
+          (r) =>
+            !figureBounds.some((f) => intersects(r, f)) &&
+            !statBadges.some((b) => intersects(r, b.rect, 4)),
+        );
+      valid.sort(
+        (a, b) =>
+          Math.hypot(a.x + bw / 2 - ax, a.y + bh / 2 - ay) -
+          Math.hypot(b.x + bw / 2 - ax, b.y + bh / 2 - ay),
+      );
+      // A playable stage always has open paving; the final clamp also keeps the
+      // indicator visible when its unit is outside the camera during a pan.
+      const rect = valid[0] || {
+        x: margin,
+        y: margin + statBadges.length * (bh + 5),
+        width: bw,
+        height: bh,
+      };
+      statBadges.push({
+        id: unit.id,
+        armor: unit.armor,
+        hp: unit.hp,
+        rect,
+        anchor,
+        offscreen:
+          anchor.x < 0 || anchor.x > width || anchor.y < 0 || anchor.y > height,
+      });
+    }
+    ctx.save();
+    ctx.setTransform(frame.dpr, 0, 0, frame.dpr, 0, 0);
+    // Connector strokes are clipped out of every figure, including faces.
+    ctx.save();
+    for (const body of figureBounds) {
+      const cutout = new Path2D();
+      cutout.rect(0, 0, width, height);
+      cutout.rect(body.x - 2, body.y - 2, body.width + 4, body.height + 4);
+      ctx.clip(cutout, "evenodd");
+    }
+    for (const badge of statBadges) {
+      const r = badge.rect;
+      ctx.strokeStyle = "#e7d3a59c";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(badge.anchor.x, badge.anchor.y + 2);
+      ctx.lineTo(r.x + r.width / 2, r.y + r.height / 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+    for (const badge of statBadges) {
+      const r = badge.rect;
+      ctx.save();
+      ctx.translate(r.x, r.y);
+      ctx.shadowColor = "#17201ac0";
+      ctx.shadowBlur = 3;
+      ctx.fillStyle = "#192a2bf0";
+      ctx.fillRect(0, 0, 31, 20);
+      ctx.fillStyle = "#482a27f2";
+      ctx.fillRect(31, 0, 31, 20);
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle =
+        badge.id === active?.id
+          ? "#e4c586"
+          : badge.id === targetId
+            ? "#e7a084"
+            : "#ad986d";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(0.5, 0.5, 61, 19);
+      ctx.beginPath();
+      ctx.moveTo(31, 0.5);
+      ctx.lineTo(31, 19.5);
+      ctx.strokeStyle = "#7b806b";
+      ctx.stroke();
+      ctx.font = "bold 11px Georgia";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#b9e2f0";
+      ctx.fillText("◆" + badge.armor, 15.5, 10.5);
+      ctx.fillStyle = "#ffd2c6";
+      ctx.fillText("♥" + badge.hp, 46.5, 10.5);
+      ctx.restore();
+    }
+    ctx.restore();
   }
   function resize() {
     const r = canvas.getBoundingClientRect(),
@@ -432,6 +633,7 @@ export function createBoard(canvas, images) {
       }
       ctx.restore();
     }
+    drawStats(live, active, targetId);
   }
   return {
     render,
