@@ -1,3 +1,4 @@
+import { createPoseLibrary, paintedDeathAlpha } from "./animation.js";
 import { movementCost } from "../game/engine.js";
 import {
   attackOffset,
@@ -57,6 +58,8 @@ function polygon(ctx, x, y, inset = 0) {
 }
 export function createBoard(canvas, images) {
   const ctx = canvas.getContext("2d");
+  const poseLibrary = createPoseLibrary(images);
+  const effectAnchors = new WeakMap();
   let frame = { scale: 1, x: 0, y: 0, dpr: 1 };
   let zoomValue = 1,
     panX = 0,
@@ -108,13 +111,19 @@ export function createBoard(canvas, images) {
       const r = pickRegions[i];
       if (r.interactive === false || (cargoHit && r.footY < 570)) continue;
       const local = new DOMPoint(px, py).matrixTransform(r.matrix.inverse());
-      const tx = (local.x + r.w / 2) / r.w,
-        ty = (local.y + r.h) / r.h;
+      const tx = (local.x - (r.drawX ?? -r.w / 2)) / (r.drawW ?? r.w),
+        ty = (local.y - (r.drawY ?? -r.h)) / (r.drawH ?? r.h);
       if (tx < 0 || tx >= 1 || ty < 0 || ty >= 1) continue;
-      const sx = Math.floor(((r.sprite + tx) * images.figures.width) / 5),
-        sy = Math.floor(ty * 710);
-      if (figurePixels[(sy * images.figures.width + sx) * 4 + 3] > 100)
-        return r.id;
+      if (r.pose) {
+        const sx = Math.min(r.pose.width - 1, Math.floor(tx * r.pose.width)),
+          sy = Math.min(r.pose.height - 1, Math.floor(ty * r.pose.height));
+        if (r.pose.pixels[(sy * r.pose.width + sx) * 4 + 3] > 100) return r.id;
+      } else {
+        const sx = Math.floor(((r.sprite + tx) * images.figures.width) / 5),
+          sy = Math.floor(ty * 710);
+        if (figurePixels[(sy * images.figures.width + sx) * 4 + 3] > 100)
+          return r.id;
+      }
     }
     return null;
   }
@@ -170,6 +179,7 @@ export function createBoard(canvas, images) {
     return {
       facings: [...facings].map(([id, facing]) => ({ id, facing })),
       floatingLabels: false,
+      poseSheets: poseLibrary.describe(),
       poses: poseState.map((p) => ({ ...p })),
       effects: effectsState.map((e) => ({ ...e })),
       statBadges: statBadges.map((b) => ({ ...b, rect: { ...b.rect } })),
@@ -208,14 +218,19 @@ export function createBoard(canvas, images) {
     const width = frame.rect.width,
       height = frame.rect.height;
     figureBounds = pickRegions.map((r) =>
-      screenBounds({ ...r, matrix: r.stableMatrix || r.matrix }, [
-        -r.w / 2,
-        -r.h,
-        r.w,
-        r.h,
-      ]),
+      screenBounds(
+        { ...r, matrix: r.stableMatrix || r.matrix },
+        r.stableRect || [-r.w / 2, -r.h, r.w, r.h],
+      ),
     );
     headBounds = pickRegions.map((r) => {
+      if (r.pose)
+        return screenBounds({ ...r, matrix: r.stableMatrix || r.matrix }, [
+          -r.h * 0.17,
+          -r.h,
+          r.h * 0.34,
+          r.h * 0.24,
+        ]);
       const h = heads[r.sprite];
       return screenBounds({ ...r, matrix: r.stableMatrix || r.matrix }, [
         -r.w / 2 +
@@ -618,21 +633,6 @@ export function createBoard(canvas, images) {
         h =
           (sprite === 1 || sprite === 3 ? 200 : 190) * (0.9 + p.gridY * 0.018),
         w = (h * images.figures.width) / 5 / 710;
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      const logicalMatrix = ctx.getTransform();
-      const death = dyingRecord
-        ? deathPose(
-            dyingRecord.age,
-            dyingRecord.duration,
-            dyingRecord.sourceDirection,
-          )
-        : null;
-      if (death) ctx.globalAlpha = death.alpha;
-      ctx.fillStyle = "#19241b55";
-      ctx.beginPath();
-      ctx.ellipse(0, 1, 29, 9, 0, 0, Math.PI * 2);
-      ctx.fill();
       const attackId =
         typeof anim?.attacker === "object" ? anim.attacker.id : anim?.attacker;
       const hitTargetId =
@@ -649,14 +649,74 @@ export function createBoard(canvas, images) {
                   (a.y - u.y) ** 2 -
                   ((b.x - u.x) ** 2 + (b.y - u.y) ** 2),
               )[0];
-      const direction = p.moving
-        ? Math.sign(p.dx)
-        : foe
-          ? Math.sign(position(foe).x - p.x)
-          : facings.get(u.id) || 1;
-      const facing = direction || facings.get(u.id) || 1;
+      const facing =
+        (p.moving
+          ? Math.sign(p.dx)
+          : foe
+            ? Math.sign(position(foe).x - p.x)
+            : facings.get(u.id)) ||
+        facings.get(u.id) ||
+        1;
       facings.set(u.id, facing);
-      if (u === active || u.id === targetId) {
+      const hitProgress =
+        hitTargetId === u.id && progress >= 0.42 && progress < 0.87
+          ? (progress - 0.42) / 0.45
+          : null;
+      const deathProgress = dyingRecord
+        ? Math.min(1, dyingRecord.age / (dyingRecord.duration || 1100))
+        : null;
+      const pose = poseLibrary.pose(sprite, {
+        attack: attackId === u.id ? progress : null,
+        heavy: !!anim?.heavy,
+        hit: hitProgress,
+        death: deathProgress,
+      });
+      const oldDeath =
+        dyingRecord && !pose
+          ? deathPose(
+              dyingRecord.age,
+              dyingRecord.duration,
+              dyingRecord.sourceDirection,
+            )
+          : null;
+      const death = dyingRecord
+        ? {
+            x: oldDeath?.x || 0,
+            y: oldDeath?.y || 0,
+            angle: oldDeath?.angle || 0,
+            alpha: pose ? paintedDeathAlpha(deathProgress) : oldDeath.alpha,
+          }
+        : null;
+      const transient =
+        attackId === u.id
+          ? attackOffset(progress, facing, sprite === 0, !!anim.heavy)
+          : { x: 0, y: 0, phase: "idle" };
+      const impact =
+        hitTargetId === u.id
+          ? hitOffset(progress, -facing, !!anim?.heavy)
+          : { x: 0, y: 0 };
+      const gain = pose?.painted ? 0.25 : 1,
+        offsetX = (transient.x + impact.x) * gain + (death?.x || 0),
+        offsetY = (transient.y + impact.y) * gain + (death?.y || 0);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      const logicalMatrix = ctx.getTransform();
+      if (death) ctx.globalAlpha = Math.max(0, death.alpha);
+      ctx.fillStyle = "#19241b55";
+      ctx.beginPath();
+      ctx.ellipse(
+        0,
+        1,
+        pose?.index === 11
+          ? ((pose.width * h) / pose.referenceHeight) * 0.35
+          : 29,
+        9,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      if (!dyingRecord && (u === active || u.id === targetId)) {
         ctx.save();
         ctx.strokeStyle = u.id === targetId ? "#ffd2a1" : "#e9d39a";
         ctx.lineWidth = 2.5;
@@ -668,65 +728,107 @@ export function createBoard(canvas, images) {
         ctx.restore();
       }
       if (p.moving) {
-        const beat = p.step * Math.PI * 4;
-        ctx.translate(0, -Math.abs(Math.sin(beat)) * 3.5);
-        ctx.rotate(Math.sin(beat) * 0.012);
+        ctx.translate(0, -Math.abs(Math.sin(p.step * Math.PI * 4)) * 2);
       }
-      const transient =
-        attackId === u.id
-          ? attackOffset(progress, facing, sprite === 0, !!anim.heavy)
-          : { x: 0, y: 0, phase: "idle" };
-      const impact =
-        hitTargetId === u.id
-          ? hitOffset(progress, -facing, !!anim.heavy)
-          : { x: 0, y: 0 };
-      ctx.translate(
-        transient.x + impact.x + (death?.x || 0),
-        transient.y + impact.y + (death?.y || 0),
-      );
-      if (death) ctx.rotate(death.angle);
-      const nativeFacing = sprite === 4 ? -1 : 1;
+      ctx.translate(offsetX, offsetY);
+      if (death?.angle) ctx.rotate(death.angle);
+      const nativeFacing = pose ? 1 : sprite === 4 ? -1 : 1;
       ctx.scale(facing / nativeFacing, 1);
+      const sheetScale = pose ? h / pose.referenceHeight : null,
+        drawW = pose ? pose.width * sheetScale : w,
+        drawH = pose ? pose.height * sheetScale : h;
+      const drawX = pose ? -pose.anchorX * sheetScale : -w / 2,
+        drawY = pose ? -pose.anchorY * sheetScale : -h;
+      const envelope = pose?.envelope;
+      const stableRect = envelope
+        ? [
+            envelope.left * sheetScale,
+            envelope.top * sheetScale,
+            (envelope.right - envelope.left) * sheetScale,
+            (envelope.bottom - envelope.top) * sheetScale,
+          ]
+        : [-w / 2, -h, w, h];
       pickRegions.push({
         id: u.id,
         sprite,
         w,
         h,
+        drawX,
+        drawY,
+        drawW,
+        drawH,
+        pose,
+        stableRect,
         footY: p.y,
         matrix: ctx.getTransform(),
         stableMatrix: logicalMatrix.scale(facing / nativeFacing, 1),
         interactive: !dyingRecord && u.hp > 0,
       });
-      ctx.drawImage(
-        images.figures,
-        (sprite * images.figures.width) / 5,
-        0,
-        images.figures.width / 5,
-        710,
-        -w / 2,
-        -h,
-        w,
-        h,
-      );
+      if (pose)
+        ctx.drawImage(
+          pose.image,
+          0,
+          0,
+          pose.width,
+          pose.height,
+          drawX,
+          drawY,
+          drawW,
+          drawH,
+        );
+      else
+        ctx.drawImage(
+          images.figures,
+          (sprite * images.figures.width) / 5,
+          0,
+          images.figures.width / 5,
+          710,
+          drawX,
+          drawY,
+          drawW,
+          drawH,
+        );
       ctx.restore();
       poseState.push({
         id: u.id,
-        phase: dyingRecord
-          ? "dying"
-          : hitTargetId === u.id && progress > 0.42 && progress < 0.76
-            ? "hit"
-            : transient.phase,
+        phase: dyingRecord ? "dying" : pose?.kind || transient.phase,
         logicalX: p.x,
         logicalY: p.y,
         gridY: p.gridY,
         height: h,
-        visualX: p.x + transient.x + impact.x + (death?.x || 0),
-        visualY: p.y + transient.y + impact.y + (death?.y || 0),
+        visualX: p.x + offsetX,
+        visualY: p.y + offsetY,
         alpha: death?.alpha ?? 1,
         angle: death?.angle ?? 0,
         dying: !!dyingRecord,
         interactive: !dyingRecord && u.hp > 0,
         rigid: true,
+        painted: !!pose,
+        drawCount: 1,
+        sourceIndex: pose?.index ?? null,
+        sourceSheet: pose?.sheet ?? "figures",
+        sourceRect: pose?.sourceRect || null,
+        sheetScale,
+        referenceHeight: pose?.referenceHeight || 710,
+        contactTip: pose?.contactTip
+          ? {
+              x:
+                p.x +
+                offsetX +
+                facing * (pose.contactTip.x - pose.anchorX) * sheetScale,
+              y:
+                p.y + offsetY + (pose.contactTip.y - pose.anchorY) * sheetScale,
+            }
+          : null,
+        muzzle: pose?.muzzle
+          ? {
+              x:
+                p.x +
+                offsetX +
+                facing * (pose.muzzle.x - pose.anchorX) * sheetScale,
+              y: p.y + offsetY + (pose.muzzle.y - pose.anchorY) * sheetScale,
+            }
+          : null,
       });
       return { ...p, h };
     }
@@ -760,11 +862,30 @@ export function createBoard(canvas, images) {
       ctx.drawImage(images.arena, 0, 0, W, H);
       ctx.restore();
     }
-    effectsState = drawCombatEffects(ctx, fx, point);
+    effectsState = drawCombatEffects(
+      ctx,
+      fx.map((e) => {
+        if (e.type !== "shot" && e.type !== "melee") return e;
+        if (!effectAnchors.has(e)) {
+          const source = poseState.find((p) => p.id === e.sourceId),
+            target = point(e.x + 0.5, e.y + 0.5);
+          effectAnchors.set(e, {
+            muzzle: source?.muzzle || null,
+            impact:
+              e.type === "melee"
+                ? source?.contactTip || null
+                : { x: target.x, y: target.y - 125 },
+          });
+        }
+        return { ...e, ...effectAnchors.get(e) };
+      }),
+      point,
+    );
     drawStats(live, active, targetId, heldId);
   }
   return {
     render,
+    prepareAnimations: () => poseLibrary.prepare(),
     cell,
     portrait,
     setZoom,
