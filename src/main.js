@@ -1,7 +1,7 @@
 import "./style.css";
 import * as Engine from "./game/engine.js";
 import { createBoard } from "./render/board.js";
-import { CONTACT } from "./render/combat-effects.js";
+import { ANIMATION_TIMING } from "./render/animation.js";
 
 const $ = (s) => document.querySelector(s);
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -25,6 +25,7 @@ let busy = false,
   hover = null,
   heldId = null,
   anim = null,
+  pendingContact = null,
   fx = [],
   dying = [],
   token = 0;
@@ -84,6 +85,7 @@ function startBattle() {
   targetId = null;
   hover = null;
   anim = null;
+  pendingContact = null;
   fx = [];
   dying = [];
   $("#story-scene").hidden = true;
@@ -99,6 +101,7 @@ function startStory() {
   scene = "story";
   busy = false;
   anim = null;
+  pendingContact = null;
   fx = [];
   dying = [];
   $("#battle-scene").hidden = true;
@@ -392,8 +395,11 @@ function doAttack(id, kind = "strength") {
   busy = true;
   targetId = null;
   const localToken = token;
-  const duration = reduced ? 30 : heavy ? 1050 : 850;
-  const contact = CONTACT;
+  const duration = reduced
+    ? 30
+    : heavy
+      ? ANIMATION_TIMING.heavy
+      : ANIMATION_TIMING.normal;
   anim = {
     attacker: u.id,
     target: t.id,
@@ -403,45 +409,46 @@ function doAttack(id, kind = "strength") {
     duration,
   };
   update();
-  setTimeout(
-    () => {
-      if (localToken !== token) return;
-      const before = { ...t };
-      const result = Engine.attack(battle, id, kind);
-      if (!result.ok) return;
-      const text = [
-        result.armorDamage ? `−${result.armorDamage} ◆` : "",
-        result.healthDamage ? `−${result.healthDamage} ♥` : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      fx.push({
-        x: t.x,
-        y: t.y,
-        text,
+  pendingContact = () => {
+    if (localToken !== token) return;
+    const before = { ...t };
+    const result = Engine.attack(battle, id, kind);
+    if (!result.ok) return;
+    const text = [
+      result.armorDamage ? `−${result.armorDamage} ◆` : "",
+      result.healthDamage ? `−${result.healthDamage} ♥` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    fx.push({
+      x: t.x,
+      y: t.y,
+      text,
+      age: 0,
+      type: u.sprite === 0 ? "shot" : "melee",
+      heavy,
+      armor: result.armorDamage > 0 && result.healthDamage === 0,
+      armorDamage: result.armorDamage,
+      healthDamage: result.healthDamage,
+      from: { x: u.x, y: u.y },
+      sourceId: u.id,
+      targetId: t.id,
+    });
+    if (t.hp === 0)
+      dying.push({
+        unit: { ...before, hp: 0 },
         age: 0,
-        type: u.sprite === 0 ? "shot" : "melee",
-        heavy,
-        armor: result.armorDamage > 0 && result.healthDamage === 0,
-        armorDamage: result.armorDamage,
-        healthDamage: result.healthDamage,
-        from: { x: u.x, y: u.y },
-        sourceId: u.id,
-        targetId: t.id,
+        duration: reduced ? 30 : ANIMATION_TIMING.death,
+        sourceDirection: Math.sign(t.x - u.x) || 1,
       });
-      if (t.hp === 0)
-        dying.push({
-          unit: { ...before, hp: 0 },
-          age: 0,
-          duration: reduced ? 30 : 650,
-          sourceDirection: Math.sign(t.x - u.x) || 1,
-        });
-      update();
-    },
-    Math.round(duration * contact),
-  );
+    update();
+  };
   function completeAttack() {
     if (localToken !== token) return;
+    if (pendingContact || (anim?.attacker === u.id && anim.progress < 1)) {
+      requestAnimationFrame(completeAttack);
+      return;
+    }
     const remaining = Math.max(0, ...dying.map((d) => d.duration - d.age));
     if (remaining > 0) {
       setTimeout(completeAttack, remaining + 20);
@@ -453,6 +460,12 @@ function doAttack(id, kind = "strength") {
     else afterAction();
   }
   setTimeout(completeAttack, duration + 40);
+}
+
+function resolveAttackContact() {
+  const apply = pendingContact;
+  pendingContact = null;
+  apply?.();
 }
 
 function doMove(x, y) {
@@ -666,11 +679,34 @@ function frame(now) {
     if ($("#prose").textContent !== text) $("#prose").textContent = text;
     if (storyTime > full.length * 25 + 6500) nextPage();
   } else if (battle) {
-    if (anim) anim.progress = Math.min(1, (now - anim.start) / anim.duration);
+    if (anim) {
+      if (anim.attacker !== undefined) {
+        // Keep every painted phase visible when a frame is late; normal frame
+        // rates retain the authored timing, background pauses do not skip poses.
+        const step = Math.max(
+          0,
+          Math.min(80, now - (anim.lastFrame ?? anim.start)),
+        );
+        anim.lastFrame = now;
+        anim.elapsed = (anim.elapsed || 0) + step;
+        anim.progress = Math.min(1, anim.elapsed / anim.duration);
+      } else {
+        anim.progress = Math.max(
+          0,
+          Math.min(1, (now - anim.start) / anim.duration),
+        );
+      }
+    }
     fx.forEach((v) => (v.age += dt));
     dying.forEach((v) => (v.age += dt));
     dying = dying.filter((v) => v.age < v.duration);
     fx = fx.filter((v) => v.age < 1200);
+    // Contact, damage and the painted impact pose share the same rendered frame.
+    if (
+      anim?.attacker !== undefined &&
+      anim.progress >= ANIMATION_TIMING.contact
+    )
+      resolveAttackContact();
     const u = Engine.active(battle);
     const reachable =
       !busy && u && !u.side && battle.status === "playing"
@@ -693,7 +729,17 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 Promise.all(
-  ["arena", "story", "figures", "icons"].map(
+  [
+    "arena",
+    "story",
+    "figures",
+    "icons",
+    "anim-john",
+    "anim-fat",
+    "anim-cap",
+    "anim-brute",
+    "anim-enforcer",
+  ].map(
     (name) =>
       new Promise((resolve, reject) => {
         const image = new Image();
@@ -706,8 +752,9 @@ Promise.all(
       }),
   ),
 )
-  .then(() => {
+  .then(async () => {
     board = createBoard(field, images);
+    await board.prepareAnimations();
     paintStory($("#story-art"), 0);
     $("#loading").hidden = true;
     requestAnimationFrame(frame);

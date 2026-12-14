@@ -94,11 +94,14 @@ export function drawCombatEffects(ctx, effects, project) {
       ctx.ellipse(p.x, p.y + 3, 28 + k * 30, 9 + k * 9, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else if (type !== "cost") {
-      const impact = { x: p.x, y: p.y - 92 };
+      const impact = e.impact || { x: p.x, y: p.y - 92 };
       if (type === "shot" && e.from && age < 130) {
         const origin = project(e.from.x + 0.5, e.from.y + 0.5),
           direction = Math.sign(impact.x - origin.x) || 1;
-        const muzzle = { x: origin.x - direction * 34, y: origin.y - 52 };
+        const muzzle = e.muzzle || {
+          x: origin.x - direction * 34,
+          y: origin.y - 52,
+        };
         const k = clamp(t / 0.13);
         ctx.globalAlpha = 1 - k;
         ctx.lineCap = "round";

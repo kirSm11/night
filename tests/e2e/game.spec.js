@@ -173,12 +173,54 @@ test("new stats, separate strength and armor choices, and no will from a zero hi
       .filter((url) => url.includes("/assets/") && url.endsWith(".png")),
   );
   expect(assets.map((url) => url.split("/").pop()).sort()).toEqual([
+    "anim-brute.png",
+    "anim-cap.png",
+    "anim-enforcer.png",
+    "anim-fat.png",
+    "anim-john.png",
     "arena.png",
     "figures.png",
     "icons.png",
     "story.png",
   ]);
   await storyToBattle(page);
+  const painted = await page.evaluate(async () => {
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    return window.nightTest.board.debugVisualState();
+  });
+  expect(painted.poseSheets).toHaveLength(5);
+  for (const sheet of painted.poseSheets) {
+    expect(sheet.available).toBe(true);
+    expect(sheet.frames).toBe(12);
+    expect(sheet.referenceHeight).toBeGreaterThan(0);
+    expect(sheet.packing).toHaveLength(12);
+    for (const source of sheet.packing) {
+      expect(source).toBeDefined();
+      expect(source.width).toBeGreaterThan(0);
+      expect(source.height).toBeGreaterThan(0);
+    }
+    expect(
+      new Set(sheet.packing.map((source) => JSON.stringify(source))).size,
+    ).toBe(12);
+  }
+  expect(painted.poses).toHaveLength(5);
+  expect(new Set(painted.poses.map((p) => p.id)).size).toBe(5);
+  const sheetNames = [
+    "anim-john",
+    "anim-fat",
+    "anim-cap",
+    "anim-brute",
+    "anim-enforcer",
+  ];
+  for (const pose of painted.poses) {
+    expect(pose.sourceSheet).toBe(sheetNames[pose.id]);
+    expect(pose.painted).toBe(true);
+    expect(pose.drawCount).toBe(1);
+    expect(pose.sourceIndex).toBe(0);
+  }
+
   expect(
     await page.evaluate(() =>
       window.nightTest.battle.units.map((u) => [
@@ -668,8 +710,35 @@ test("rounded screen keeps HUD content inside safe area while both frames stay a
   expect(corners.actions.bottom).toBeLessThanOrEqual(369);
 });
 
-test.describe("full-motion combat impact and death", () => {
-  test.use({ reducedMotion: "no-preference" });
+// Playwright's built-in video option is worker-scoped, so a dedicated page
+// fixture records only these two motion tests rather than all UI regressions.
+const motionTest = test.extend({
+  page: async ({ browser, baseURL }, use, testInfo) => {
+    const context = await browser.newContext({
+      baseURL,
+      viewport: { width: 1280, height: 590 },
+      hasTouch: true,
+      reducedMotion: "no-preference",
+      recordVideo: {
+        dir: testInfo.outputPath("raw-video"),
+        size: { width: 1280, height: 590 },
+      },
+    });
+    const page = await context.newPage(),
+      video = page.video();
+    try {
+      await use(page);
+    } finally {
+      await context.close();
+      await video.saveAs(testInfo.outputPath("video.webm"));
+      await testInfo.attach("video", {
+        path: testInfo.outputPath("video.webm"),
+        contentType: "video/webm",
+      });
+    }
+  },
+});
+motionTest.describe("full-motion combat impact and death", () => {
   async function beginTrace(page) {
     await page.evaluate(() => {
       window.__impactTrace = [];
@@ -684,6 +753,13 @@ test.describe("full-motion combat impact and death", () => {
           busy: s.busy,
           status: api.battle.status,
           progress: s.anim?.progress,
+          units: api.battle.units.map((u) => ({
+            id: u.id,
+            hp: u.hp,
+            armor: u.armor,
+            ap: u.ap,
+            will: u.will,
+          })),
           dying: s.dying.map((d) => ({
             id: d.unit.id,
             age: d.age,
@@ -708,185 +784,280 @@ test.describe("full-motion combat impact and death", () => {
       return trace;
     });
   }
-  test("four attack effects keep numeric indicators fixed through contact and make heavy impacts stronger", async ({
-    page,
-  }, testInfo) => {
-    const errors = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    await loaded(page);
-    const amplitudes = {};
-    for (const [actor, heavy] of [
-      [0, false],
-      [0, true],
-      [1, false],
-      [1, true],
-    ]) {
-      await page.evaluate(
-        ({ actor, heavy }) => {
-          const api = window.nightTest;
-          api.startBattle();
-          const b = api.battle;
-          b.turn = actor === 0 ? 0 : 2;
-          [
-            [2, 1],
-            [6, 2],
-            [7, 1],
-            [8, 4],
-            [8, 5],
-          ].forEach(([x, y], i) => Object.assign(b.units[i], { x, y }));
-          Object.assign(b.units[actor], { x: 6, y: 1 });
-          if (actor === 0) Object.assign(b.units[1], { x: 2, y: 2 });
-          Object.assign(b.units[2], { hp: 30, maxHp: 30, armor: 5 });
-          b.units[actor].will = heavy ? 3 : 0;
-        },
-        { actor, heavy },
-      );
-      const kind = heavy ? "ability" : actor === 0 ? "strength" : "armor";
-      await chooseAttack(page, kind);
-      await tapCell(page, 7, 1);
-      const preview = await page.evaluate(
-        ({ kind }) =>
-          window.nightTest.Engine.attackPreview(
-            window.nightTest.battle,
-            2,
-            kind,
+  motionTest(
+    "painted normal and ability poses keep indicators fixed and damage occurs only once at contact",
+    async ({ page }, testInfo) => {
+      const errors = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await loaded(page);
+
+      for (const [actor, heavy] of [
+        [0, false],
+        [0, true],
+        [1, false],
+        [1, true],
+      ]) {
+        await page.evaluate(
+          ({ actor, heavy }) => {
+            const api = window.nightTest;
+            api.startBattle();
+            const b = api.battle;
+            b.turn = actor === 0 ? 0 : 2;
+            [
+              [2, 1],
+              [6, 2],
+              [7, 1],
+              [8, 4],
+              [8, 5],
+            ].forEach(([x, y], i) => Object.assign(b.units[i], { x, y }));
+            Object.assign(b.units[actor], { x: 6, y: 1 });
+            if (actor === 0) Object.assign(b.units[1], { x: 2, y: 2 });
+            Object.assign(b.units[2], { hp: 30, maxHp: 30, armor: 5 });
+            b.units[actor].will = heavy ? 3 : 0;
+          },
+          { actor, heavy },
+        );
+        const kind = heavy ? "ability" : actor === 0 ? "strength" : "armor";
+        await chooseAttack(page, kind);
+        await tapCell(page, 7, 1);
+        const preview = await page.evaluate(
+          ({ kind }) =>
+            window.nightTest.Engine.attackPreview(
+              window.nightTest.battle,
+              2,
+              kind,
+            ),
+          { kind },
+        );
+        if (preview.armorDamage)
+          await expect(page.locator("#target-text")).toContainText(
+            `−${preview.armorDamage} брони`,
+          );
+        if (preview.healthDamage)
+          await expect(page.locator("#target-text")).toContainText(
+            `−${preview.healthDamage} силы`,
+          );
+        const before = await page.evaluate(() =>
+          window.nightTest.battle.units.map((u) => ({
+            id: u.id,
+            hp: u.hp,
+            armor: u.armor,
+            ap: u.ap,
+            will: u.will,
+          })),
+        );
+        await beginTrace(page);
+        await page.locator("#confirm").tap();
+        await idle(page, actor);
+        const trace = await finishTrace(page),
+          contact = trace.filter((f) => f.progress > 0.1 && f.progress < 0.95);
+        expect(contact.length).toBeGreaterThan(5);
+        const first = contact[0].badges;
+        for (const frame of contact)
+          for (const badge of first) {
+            const actual = frame.badges.find((b) => b.id === badge.id);
+            expect(actual).toBeDefined();
+            for (const key of ["x", "y", "width", "height"])
+              expect(actual.rect[key]).toBeCloseTo(badge.rect[key], 4);
+            expect(actual.anchor.x).toBeCloseTo(badge.anchor.x, 4);
+            expect(actual.anchor.y).toBeCloseTo(badge.anchor.y, 4);
+          }
+        expect(contact.some((f) => f.progress < 0.42)).toBe(true);
+        expect(contact.some((f) => f.progress > 0.42)).toBe(true);
+        const effect = trace
+          .flatMap((f) => f.effects)
+          .find((e) => e.sourceId === actor && e.targetId === 2);
+        expect(effect).toMatchObject({
+          type: actor === 0 ? "shot" : "melee",
+          heavy,
+          armor: actor === 1 && !heavy,
+          health: actor === 0 || heavy,
+        });
+        const poses = trace
+          .filter((f) => typeof f.progress === "number")
+          .flatMap((f) => f.poses)
+          .filter((p) => p.id === actor);
+        const expected = heavy
+          ? actor === 0
+            ? [4, 5, 6, 7, 0]
+            : [4, 5, 6, 7]
+          : [0, 1, 2, 3];
+        for (const index of expected)
+          expect(poses.some((p) => p.sourceIndex === index)).toBe(true);
+        for (const pose of poses) {
+          expect(pose.painted).toBe(true);
+          expect(pose.drawCount).toBe(1);
+          expect(pose.sourceSheet).toBe(actor === 0 ? "anim-john" : "anim-fat");
+          expect(pose.sourceRect.width).toBeGreaterThan(0);
+          expect(pose.sourceRect.height).toBeGreaterThan(0);
+          expect(pose.sheetScale).toBeCloseTo(poses[0].sheetScale, 5);
+        }
+        const sourceRects = expected.map((index) =>
+          JSON.stringify(poses.find((p) => p.sourceIndex === index).sourceRect),
+        );
+        expect(new Set(sourceRects).size).toBe(expected.length);
+        if (actor === 0) {
+          const recovery = trace
+            .filter((f) => f.progress >= 0.94 && f.progress <= 1)
+            .flatMap((f) => f.poses)
+            .filter((p) => p.id === 0);
+          expect(recovery.length).toBeGreaterThan(0);
+          expect(recovery.some((p) => p.sourceIndex === 0)).toBe(true);
+          const returnPose = heavy ? 4 : 1;
+          expect(
+            trace
+              .filter((f) => f.progress >= 0.85 && f.progress < 0.94)
+              .some((f) =>
+                f.poses.some((p) => p.id === 0 && p.sourceIndex === returnPose),
+              ),
+          ).toBe(true);
+        }
+        const actorBefore = before.find((u) => u.id === actor),
+          targetBefore = before.find((u) => u.id === 2);
+        for (const frame of trace.filter((f) => f.progress < 0.41)) {
+          expect(frame.units.find((u) => u.id === 2)).toEqual(targetBefore);
+          expect(frame.units.find((u) => u.id === actor)).toEqual(actorBefore);
+        }
+        const afterContact = trace.filter((f) => f.progress > 0.47);
+        expect(afterContact.length).toBeGreaterThan(0);
+        for (const frame of afterContact) {
+          const a = frame.units.find((u) => u.id === actor),
+            t = frame.units.find((u) => u.id === 2);
+          expect(t.hp).toBe(targetBefore.hp - preview.healthDamage);
+          expect(t.armor).toBe(targetBefore.armor - preview.armorDamage);
+          expect(a.ap).toBe(actorBefore.ap - preview.cost);
+          expect(a.will).toBe(
+            actorBefore.will - preview.willCost + preview.willGain,
+          );
+        }
+        const observed = new Set(
+          trace.map((f) =>
+            JSON.stringify([
+              f.units.find((u) => u.id === actor),
+              f.units.find((u) => u.id === 2),
+            ]),
           ),
-        { kind },
-      );
-      if (preview.armorDamage)
-        await expect(page.locator("#target-text")).toContainText(
-          `−${preview.armorDamage} брони`,
         );
-      if (preview.healthDamage)
-        await expect(page.locator("#target-text")).toContainText(
-          `−${preview.healthDamage} силы`,
-        );
+        expect(observed.size).toBe(2);
+        const reactions = trace
+          .flatMap((f) => f.poses)
+          .filter((p) => p.id === 2 && [8, 9].includes(p.sourceIndex));
+        expect(reactions.some((p) => p.sourceIndex === 8)).toBe(true);
+        expect(reactions.some((p) => p.sourceIndex === 9)).toBe(true);
+        for (const frame of trace) {
+          const ids = frame.poses.map((p) => p.id);
+          expect(new Set(ids).size).toBe(ids.length);
+        }
+        const final = await page.evaluate(() => ({
+          target: window.nightTest.battle.units[2],
+          actor: window.nightTest.Engine.active(window.nightTest.battle),
+        }));
+        expect(final.target.armor).toBe(5 - preview.armorDamage);
+        expect(final.target.hp).toBe(30 - preview.healthDamage);
+        expect(final.actor.hp).toBe(actor === 0 ? 6 : 10);
+        expect(final.actor.ap).toBe(final.actor.maxAp - preview.cost);
+        await page.screenshot({
+          path: testInfo.outputPath(`impact-${actor}-${heavy}.png`),
+        });
+      }
+      expect(errors).toEqual([]);
+    },
+  );
+  motionTest(
+    "a fatal hit visibly fades its victim for 1100ms before results and cannot interact",
+    async ({ page }, testInfo) => {
+      const errors = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await loaded(page);
+      await page.evaluate(() => {
+        const api = window.nightTest;
+        api.startBattle();
+        const u = api.battle.units;
+        Object.assign(u[0], { x: 6, y: 1 });
+        Object.assign(u[1], { x: 2, y: 1 });
+        Object.assign(u[2], { x: 7, y: 1, armor: 0, hp: 4 });
+        u[3].hp = 0;
+        u[4].hp = 0;
+      });
+      await chooseAttack(page, "strength");
+      await tapCell(page, 7, 1);
+      const deathPoint = await page.evaluate(() => {
+        const b = window.nightTest.board
+            .debugVisualState()
+            .figureBounds.find((b) => b.id === 2),
+          r = document.querySelector("#field").getBoundingClientRect();
+        return [r.left + b.x + b.width / 2, r.top + b.y + b.height / 2];
+      });
       await beginTrace(page);
       await page.locator("#confirm").tap();
-      await idle(page, actor);
+      await page.waitForFunction(() => window.nightTest.state.dying.length > 0);
+      await expect(page.locator("#result")).toBeHidden();
+      const dead = await page.evaluate(() => {
+        const api = window.nightTest,
+          v = api.board.debugVisualState(),
+          body = v.figureBounds.find((p) => p.id === 2),
+          stage = document.querySelector("#field").getBoundingClientRect();
+        return {
+          duration: api.state.dying[0].duration,
+          point: body
+            ? [
+                stage.left + body.x + body.width / 2,
+                stage.top + body.y + body.height / 2,
+              ]
+            : null,
+          snapshot: JSON.stringify(api.battle),
+        };
+      });
+      expect(dead.duration).toBe(1100);
+      if (dead.point || deathPoint) {
+        await page.mouse.click(...(dead.point || deathPoint));
+        expect(
+          await page.evaluate(() => JSON.stringify(window.nightTest.battle)),
+        ).toBe(dead.snapshot);
+      }
+      await expect(page.locator("#result-title")).toHaveText("Причал наш");
       const trace = await finishTrace(page),
-        contact = trace.filter((f) => f.progress > 0.1 && f.progress < 0.95);
-      expect(contact.length).toBeGreaterThan(5);
-      const first = contact[0].badges;
-      for (const frame of contact)
-        for (const badge of first) {
-          const actual = frame.badges.find((b) => b.id === badge.id);
-          expect(actual).toBeDefined();
-          for (const key of ["x", "y", "width", "height"])
-            expect(actual.rect[key]).toBeCloseTo(badge.rect[key], 4);
-          expect(actual.anchor.x).toBeCloseTo(badge.anchor.x, 4);
-          expect(actual.anchor.y).toBeCloseTo(badge.anchor.y, 4);
-        }
-      expect(contact.some((f) => f.progress < 0.42)).toBe(true);
-      expect(contact.some((f) => f.progress > 0.42)).toBe(true);
-      const effect = trace
-        .flatMap((f) => f.effects)
-        .find((e) => e.sourceId === actor && e.targetId === 2);
-      expect(effect).toMatchObject({
-        type: actor === 0 ? "shot" : "melee",
-        heavy,
-        armor: actor === 1 && !heavy,
-        health: actor === 0 || heavy,
-      });
-      const poses = trace.flatMap((f) => f.poses).filter((p) => p.id === actor);
-      amplitudes[`${actor}-${heavy}`] = Math.max(
-        ...poses.map((p) => Math.abs(p.visualX - p.logicalX)),
+        dyingFrames = trace.filter((f) =>
+          f.poses.some((p) => p.id === 2 && p.dying),
+        );
+      expect(dyingFrames.length).toBeGreaterThan(3);
+      const deathPoses = dyingFrames.map((f) =>
+        f.poses.find((p) => p.id === 2),
       );
-      expect(amplitudes[`${actor}-${heavy}`]).toBeGreaterThan(2);
-      const final = await page.evaluate(() => ({
-        target: window.nightTest.battle.units[2],
-        actor: window.nightTest.Engine.active(window.nightTest.battle),
-      }));
-      expect(final.target.armor).toBe(5 - preview.armorDamage);
-      expect(final.target.hp).toBe(30 - preview.healthDamage);
-      expect(final.actor.hp).toBe(actor === 0 ? 6 : 10);
-      expect(final.actor.ap).toBe(final.actor.maxAp - preview.cost);
-      await page.screenshot({
-        path: testInfo.outputPath(`impact-${actor}-${heavy}.png`),
-      });
-    }
-    expect(amplitudes["0-true"]).toBeGreaterThan(amplitudes["0-false"] * 1.2);
-    expect(amplitudes["1-true"]).toBeGreaterThan(amplitudes["1-false"] * 1.2);
-    expect(errors).toEqual([]);
-  });
-  test("a fatal hit visibly fades its victim for 650ms before results and cannot interact", async ({
-    page,
-  }, testInfo) => {
-    const errors = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    await loaded(page);
-    await page.evaluate(() => {
-      const api = window.nightTest;
-      api.startBattle();
-      const u = api.battle.units;
-      Object.assign(u[0], { x: 6, y: 1 });
-      Object.assign(u[1], { x: 2, y: 1 });
-      Object.assign(u[2], { x: 7, y: 1, armor: 0, hp: 4 });
-      u[3].hp = 0;
-      u[4].hp = 0;
-    });
-    await chooseAttack(page, "strength");
-    await tapCell(page, 7, 1);
-    const deathPoint = await page.evaluate(() => {
-      const b = window.nightTest.board
-          .debugVisualState()
-          .figureBounds.find((b) => b.id === 2),
-        r = document.querySelector("#field").getBoundingClientRect();
-      return [r.left + b.x + b.width / 2, r.top + b.y + b.height / 2];
-    });
-    await beginTrace(page);
-    await page.locator("#confirm").tap();
-    await page.waitForFunction(() => window.nightTest.state.dying.length > 0);
-    await expect(page.locator("#result")).toBeHidden();
-    const dead = await page.evaluate(() => {
-      const api = window.nightTest,
-        v = api.board.debugVisualState(),
-        body = v.figureBounds.find((p) => p.id === 2),
-        stage = document.querySelector("#field").getBoundingClientRect();
-      return {
-        duration: api.state.dying[0].duration,
-        point: body
-          ? [
-              stage.left + body.x + body.width / 2,
-              stage.top + body.y + body.height / 2,
-            ]
-          : null,
-        snapshot: JSON.stringify(api.battle),
-      };
-    });
-    expect(dead.duration).toBe(650);
-    if (dead.point || deathPoint) {
-      await page.mouse.click(...(dead.point || deathPoint));
+      for (const index of [8, 10, 11])
+        expect(deathPoses.some((p) => p.sourceIndex === index)).toBe(true);
+      const alivePose = trace
+        .flatMap((f) => f.poses)
+        .find((p) => p.id === 2 && !p.dying);
+      expect(alivePose).toBeDefined();
+      for (const pose of deathPoses) {
+        expect(pose.painted).toBe(true);
+        expect(pose.drawCount).toBe(1);
+        expect(pose.sheetScale).toBeCloseTo(alivePose.sheetScale, 5);
+      }
+      for (const frame of dyingFrames)
+        expect(frame.poses.filter((p) => p.id === 2)).toHaveLength(1);
+      for (const frame of dyingFrames) {
+        expect(frame.resultVisible).toBe(false);
+        expect(frame.busy).toBe(true);
+        expect(frame.poses.find((p) => p.id === 2).interactive).toBe(false);
+      }
+      const alphas = dyingFrames.map(
+        (f) => f.poses.find((p) => p.id === 2).alpha,
+      );
+      expect(Math.max(...alphas)).toBeGreaterThan(0.8);
+      expect(Math.min(...alphas)).toBeLessThan(0.25);
       expect(
-        await page.evaluate(() => JSON.stringify(window.nightTest.battle)),
-      ).toBe(dead.snapshot);
-    }
-    await expect(page.locator("#result-title")).toHaveText("Причал наш");
-    const trace = await finishTrace(page),
-      dyingFrames = trace.filter((f) =>
-        f.poses.some((p) => p.id === 2 && p.dying),
+        Math.max(...dyingFrames.flatMap((f) => f.dying.map((d) => d.age))),
+      ).toBeGreaterThan(950);
+      const last = await page.evaluate(() =>
+        window.nightTest.board.debugVisualState(),
       );
-    expect(dyingFrames.length).toBeGreaterThan(3);
-    for (const frame of dyingFrames) {
-      expect(frame.resultVisible).toBe(false);
-      expect(frame.busy).toBe(true);
-      expect(frame.poses.find((p) => p.id === 2).interactive).toBe(false);
-    }
-    const alphas = dyingFrames.map(
-      (f) => f.poses.find((p) => p.id === 2).alpha,
-    );
-    expect(Math.max(...alphas)).toBeGreaterThan(0.8);
-    expect(Math.min(...alphas)).toBeLessThan(0.25);
-    expect(
-      Math.max(...dyingFrames.flatMap((f) => f.dying.map((d) => d.age))),
-    ).toBeGreaterThan(550);
-    const last = await page.evaluate(() =>
-      window.nightTest.board.debugVisualState(),
-    );
-    expect(last.poses.some((p) => p.id === 2)).toBe(false);
-    await page.screenshot({
-      path: testInfo.outputPath("victory-after-death.png"),
-    });
-    expect(errors).toEqual([]);
-  });
+      expect(last.poses.some((p) => p.id === 2)).toBe(false);
+      await page.screenshot({
+        path: testInfo.outputPath("victory-after-death.png"),
+      });
+      expect(errors).toEqual([]);
+    },
+  );
 });
